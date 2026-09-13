@@ -386,7 +386,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
         let isCentered = deltaX <= 0.18 && deltaY <= 0.20
         let centeringScore = (max(0, 1.0 - (deltaX / 0.18)) + max(0, 1.0 - (deltaY / 0.20))) * 10.0
 
-        let minEye = min(leftOpen, rightOpen)
+        //let minEye = min(leftOpen, rightOpen)
         let sharpness = stats?.sharpness ?? 0
         // Evaluate face attentiveness: both eyes open, strictly frontal (<= 10 deg), centered, sharp focus
         if minEye >= 0.22 && absY <= 10 && absX <= 10 && isCentered {
