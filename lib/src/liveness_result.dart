@@ -37,6 +37,7 @@ enum LivenessFailureReason {
 
   static LivenessFailureReason fromWire(String value) => switch (value) {
     'faceTooDark' => LivenessFailureReason.tooDark,
+    'uploadFailed' => LivenessFailureReason.networkError,
     _ => LivenessFailureReason.values.firstWhere(
       (r) => r.name == value,
       orElse: () => LivenessFailureReason.unknown,
@@ -52,7 +53,7 @@ enum LivenessFailureReason {
     LivenessFailureReason.tooDark => 'Environment is too dark',
     LivenessFailureReason.cameraError => 'Camera error occurred',
     LivenessFailureReason.permissionDenied => 'Camera permission denied',
-    LivenessFailureReason.networkError => 'Network connection error',
+    LivenessFailureReason.networkError => 'Failed to upload, please check your internet connection',
     LivenessFailureReason.unknown => 'Verification failed',
   };
 }

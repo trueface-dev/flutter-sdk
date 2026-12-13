@@ -112,6 +112,162 @@ _controller.cancel();
 See [`example/`](example/) for a complete screen with instructions, a progress
 ring, hint badges, and error retries.
 
+## Document verification
+
+`DocumentCaptureView` captures an ID document (international passport, NIN slip, or FRSC driver's licence) for an **identity session**. Your server creates the session with its secret key:
+
+```bash
+curl -X POST https://api.trueface.dev/v1/identity-sessions \
+  -H "Authorization: Bearer sk_test_..." -H "content-type: application/json" \
+  -d '{ "documentType": "passport", "requiredChecks": ["document", "liveness"], "consent": true }'
+```
+
+Send only `id`, `clientSecret`, `publicKey` and `liveness` to the app. Never send the secret key, and never send `referenceUpload`.
+
+```dart
+DocumentCaptureView(
+  config: DocumentCaptureConfig(
+    publicKey: session.publicKey,
+    sessionId: session.id,
+    clientSecret: session.clientSecret,
+    documentType: IdentityDocumentType.passport,
+  ),
+  onResult: (result) {
+    if (!result.submitted) {
+      // Camera denied, network failure… `result.error` says why.
+      return;
+    }
+    // Then run liveness for the same session:
+    // LivenessCameraView(config: LivenessConfig(
+    //   publicKey: session.publicKey,
+    //   verificationId: session.liveness.id,
+    //   clientSecret: session.liveness.clientSecret, ...))
+  },
+)
+```
+
+What it does:
+
+- **Guided capture.** The rear camera opens with an ID-card frame and the flash off (flash causes glare on laminated cards). The user reviews each photo, then uses it or retakes it. Driver's licences capture the back as well.
+- **Server quality gate before submitting.** If a photo fails the check, the user is asked to retake it with specific advice, at most twice.
+- **Camera captures only.** Photos are sent as camera captures (`captureSource: sdk_camera`), as live mode requires, and only to the session's presigned URLs.
+- **Result.** It waits for the document result. The **final decision**, with face match and assurance level, reaches your server through the `identity_session.completed` webhook or `GET /v1/identity-sessions/:id`. Treat that as the source of truth.
+
+Document capture uses the `camera` plugin, with the same camera permission as liveness. Liveness keeps its own native camera.
+
+## Address verification
+
+Checks that the user lives at the address they claim. The device samples
+location in the background for several days, mostly overnight, and the
+server compares it with the address. Your server creates an identity session
+with the `address` check:
+
+```http
+POST /v1/identity-sessions
+Authorization: Bearer sk_...
+
+{
+  "requiredChecks": ["address"],
+  "addressText": "12 Admiralty Way, Lekki Phase 1, Lagos",
+  "addressPolicy": { "windowDays": 5, "minNights": 3 }
+}
+```
+
+`addressText` is optional. Without it, the SDK asks the user to type the
+address. The result arrives by webhook (`identity_session.completed` or
+`identity_session.requires_review`) once enough nights at home are
+observed, or when the window ends.
+
+On the device, use the ready-made flow:
+
+```dart
+Navigator.of(context).push(MaterialPageRoute(
+  builder: (_) => AddressVerificationFlow(
+    appName: 'Acme',
+    config: AddressVerificationConfig(
+      backendBaseUrl: 'https://api.trueface.dev',
+      publicKey: session.publicKey,
+      sessionId: session.id,
+      clientSecret: session.clientSecret,
+    ),
+    onStarted: (status) => print(status),
+  ),
+));
+```
+
+Or drive it yourself with `TrueFaceAddressVerification`:
+
+1. `addressInfo()`, then `submitAddress()` if needed.
+2. Show your own disclosure.
+3. `requestPermission()`.
+4. `capturePin()` while the user is at home.
+5. `start(consent: true)`.
+
+Use `TrueFaceAddressVerification.status()` and `stop()` to inspect or end
+sampling on the device.
+
+### Android setup
+
+The plugin declares fine and coarse location. Add background location to
+your app's `AndroidManifest.xml`:
+
+```xml
+<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
+```
+
+Google Play requires a background-location declaration (with a demo video)
+in the Play Console, and a prominent in-app disclosure before the prompt.
+`AddressVerificationFlow` shows that disclosure.
+
+Sampling runs in WorkManager (at least every 15 minutes), and a geofence
+around the pin records arrivals and departures. Both survive app kill and
+reboot.
+
+### iOS setup
+
+In `Info.plist`, add the two location usage descriptions, the background task
+identifiers, and the `fetch` and `processing` background modes. Do **not**
+add the `location` background mode; it isn't needed.
+
+```xml
+<key>NSLocationWhenInUseUsageDescription</key>
+<string>Your location is used to mark your home when you verify your address.</string>
+<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+<string>To verify your address, your location is checked in the background for a few days.</string>
+<key>BGTaskSchedulerPermittedIdentifiers</key>
+<array>
+  <string>dev.trueface.address.refresh</string>
+  <string>dev.trueface.address.upload</string>
+</array>
+<key>UIBackgroundModes</key>
+<array>
+  <string>fetch</string>
+  <string>processing</string>
+</array>
+```
+
+In `AppDelegate`, register the background tasks before launch finishes:
+
+```swift
+import trueface_liveness
+
+override func application(_ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+  TrueFaceAddressBackground.register()
+  return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+}
+```
+
+iOS sampling is best effort, from four sources:
+
+- **Periodic refresh:** iOS decides when it runs, typically a few times a day.
+- **Visits:** arrivals and departures, which are the main overnight signal.
+- **Significant location changes.**
+- **A region around the pin.**
+
+iOS needs "Always" permission for background sampling. With "While Using"
+only, verification may not complete.
+
 ## Customizing UI Colors
 
 Pass a custom `TrueFaceColors` instance into `LivenessConfig` to style native iOS and Android UI elements:

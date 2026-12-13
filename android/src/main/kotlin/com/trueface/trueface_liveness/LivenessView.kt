@@ -112,6 +112,14 @@ internal class LivenessConfigParams private constructor(
                 ?.filterIsInstance<String>()
                 .orEmpty()
                 .ifEmpty { DEFAULT_POOL }
+            val backendBaseUrl = (map["backendBaseUrl"] as? String) ?: "https://api.trueface.dev"
+            val publicKey = map["publicKey"] as? String
+            val verificationId = map["verificationId"] as? String
+            val clientSecret = map["clientSecret"] as? String
+            val hasBackend = !backendBaseUrl.isNullOrBlank() &&
+                !publicKey.isNullOrBlank() &&
+                !verificationId.isNullOrBlank() &&
+                !clientSecret.isNullOrBlank()
             return LivenessConfigParams(
                 challengePool = pool,
                 numberOfChallenges = ((map["numberOfChallenges"] as? Number)?.toInt() ?: 3)
@@ -123,15 +131,15 @@ internal class LivenessConfigParams private constructor(
                 spoofScoreThreshold = ((map["spoofScoreThreshold"] as? Number)?.toDouble() ?: 0.6)
                     .coerceIn(0.0, 1.0),
                 cameraLensDirection = map["cameraLensDirection"] as? String ?: "front",
-                recordVideo = map["recordVideo"] as? Boolean ?: false,
+                recordVideo = (map["recordVideo"] as? Boolean ?: false) || hasBackend,
                 videoMaxDurationMs = (map["videoMaxDurationMs"] as? Number)?.toLong() ?: 3000L,
                 showInstructions = map["showInstructions"] as? Boolean,
                 flashColors = (map["flashColors"] as? List<*>)?.filterIsInstance<String>().orEmpty(),
                 flashDurationMs = (map["flashDurationMs"] as? Number)?.toLong() ?: 150L,
-                backendBaseUrl = (map["backendBaseUrl"] as? String) ?: "https://api.trueface.dev",
-                publicKey = map["publicKey"] as? String,
-                verificationId = map["verificationId"] as? String,
-                clientSecret = map["clientSecret"] as? String,
+                backendBaseUrl = backendBaseUrl,
+                publicKey = publicKey,
+                verificationId = verificationId,
+                clientSecret = clientSecret,
                 colorsMap = map["colors"] as? Map<*, *>
             )
         }
@@ -195,6 +203,8 @@ internal class LivenessView(
     private var recording: Recording? = null
     @Volatile private var videoFile: File? = null
     @Volatile private var videoFinalized = false
+    @Volatile private var videoFinalizeError = false
+    @Volatile private var videoFinalizeLatch: java.util.concurrent.CountDownLatch? = null
     @Volatile private var lastFrameJpeg: ByteArray? = null
     @Volatile private var lastFrameJpegRotation = 0
     @Volatile private var bestAttentiveJpeg: ByteArray? = null
@@ -441,7 +451,7 @@ internal class LivenessView(
                 val recorder = Recorder.Builder()
                     .setQualitySelector(
                         QualitySelector.from(
-                            Quality.SD,
+                            Quality.HD,
                             FallbackStrategy.lowerQualityOrHigherThan(Quality.SD),
                         ),
                     )
@@ -465,6 +475,9 @@ internal class LivenessView(
         val vc = videoCapture ?: return
         if (recording != null) return
         videoFinalized = false
+        videoFinalizeError = false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        videoFinalizeLatch = latch
         lastFrameJpeg = null
         val file = File(appContext.cacheDir, "liveness_${System.currentTimeMillis()}.mp4")
         videoFile = file
@@ -476,7 +489,12 @@ internal class LivenessView(
         recording = vc.output
             .prepareRecording(appContext, options)
             .start(ContextCompat.getMainExecutor(appContext)) { event ->
-                if (event is VideoRecordEvent.Finalize) videoFinalized = true
+                if (event is VideoRecordEvent.Finalize) {
+                    videoFinalizeError = event.hasError() &&
+                        event.error != VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED
+                    videoFinalized = true
+                    latch.countDown()
+                }
             }
     }
 
@@ -959,12 +977,13 @@ internal class LivenessView(
      * from the cached single-face frame with the video path attached.
      */
     private fun finishWithRecording(score: Double?, completed: List<String>) {
-        recording?.stop()
+        val rec = recording
+        recording = null
+        rec?.stop()
         analysisExecutor.execute {
-            val deadline = SystemClock.elapsedRealtime() + 2000
-            while (!videoFinalized && SystemClock.elapsedRealtime() < deadline) {
-                Thread.sleep(50)
-            }
+            try {
+                videoFinalizeLatch?.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {}
             val jpeg = bestAttentiveJpeg ?: bestEyesOpenJpeg ?: lastFrameJpeg
             val rotation = if (bestAttentiveJpeg != null) bestAttentiveRotation else if (bestEyesOpenJpeg != null) bestEyesOpenRotation else lastFrameJpegRotation
             val map: Map<String, Any?> = if (jpeg != null) {
@@ -974,17 +993,19 @@ internal class LivenessView(
                     failureMap("unknown", completed, score)
                 }
                 base.toMutableMap().apply {
-                    videoFile?.let { if (it.exists()) put("videoPath", it.absolutePath) }
+                    val vf = videoFile
+                    if (videoFinalized && !videoFinalizeError && vf != null && vf.exists() && vf.length() > 0L) {
+                        put("videoPath", vf.absolutePath)
+                    }
                 }
             } else {
                 failureMap("unknown", completed, score)
             }
-            mainHandler.post {
-                if (config.hasBackend && (map["success"] as? Boolean) == true) {
-                    performNativeHostedVerification(map, score, completed)
-                } else {
-                    sendResult(map)
-                }
+            if (config.hasBackend && (map["success"] as? Boolean) == true) {
+                // Read image & video bytes off the main thread before invoking HostedVerificationClient.
+                performNativeHostedVerification(map, score, completed)
+            } else {
+                mainHandler.post { sendResult(map) }
             }
         }
     }
@@ -999,8 +1020,11 @@ internal class LivenessView(
         val imageBytes = if (imageBase64 != null) Base64.decode(imageBase64, Base64.DEFAULT) else null
 
         val videoPath = resultMap["videoPath"] as? String
-        val videoFile = if (videoPath != null) File(videoPath) else null
-        val videoBytes = if (videoFile != null && videoFile.exists()) videoFile.readBytes() else null
+        val vf = if (videoPath != null) File(videoPath) else null
+        val videoBytes = if (vf != null && vf.exists() && vf.length() > 0L) {
+            try { vf.readBytes() } catch (_: Exception) { null }
+        } else null
+        val didRunFlash = config.flashColors.isNotEmpty() || dynamicFlashColors.isNotEmpty()
 
         dev.trueface.liveness.HostedVerificationClient.performVerification(
             backendUrl = backendUrl,
@@ -1011,6 +1035,7 @@ internal class LivenessView(
             videoBytes = videoBytes,
             completedChallenges = completed,
             onDeviceSpoofScore = score,
+            flashExecuted = didRunFlash,
             callback = object : dev.trueface.liveness.HostedVerificationClient.VerificationCallback {
                 override fun onProgress(type: String, progress: Double) {
                     mainHandler.post {
@@ -1019,6 +1044,7 @@ internal class LivenessView(
                 }
 
                 override fun onSuccess(verificationStatus: String) {
+                    vf?.delete()
                     val finalMap = resultMap.toMutableMap()
                     finalMap["verificationStatus"] = verificationStatus
                     finalMap["success"] = (verificationStatus == "approved" || verificationStatus == "completed" || verificationStatus == "processing")
@@ -1026,7 +1052,19 @@ internal class LivenessView(
                 }
 
                 override fun onError(reason: String, message: String?) {
-                    mainHandler.post { sendResult(failureMap(reason, completed, score)) }
+                    vf?.delete()
+                    mainHandler.post {
+                        if (reason == "uploadFailed") {
+                            channel.invokeMethod(
+                                "onEvent",
+                                mapOf(
+                                    "type" to "uploadFailed",
+                                    "message" to (message ?: "Failed to upload, please check your internet connection.")
+                                )
+                            )
+                        }
+                        sendResult(failureMap(reason, completed, score))
+                    }
                 }
             }
         )
@@ -1120,6 +1158,7 @@ internal class LivenessView(
         // after a terminal result would go nowhere; only pre-terminal restarts
         // are honoured.
         if (resultSent || disposed) return
+        if (config.recordVideo) stopAndDiscardVideo()
         startSession()
     }
 

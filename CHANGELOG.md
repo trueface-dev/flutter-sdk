@@ -1,3 +1,19 @@
+## 0.4.0
+
+* **Document verification**: new `DocumentCaptureView` for identity sessions (passport, NIN slip, driver's licence).
+  * Rear-camera capture inside a card frame, photo review and retake, and a server quality gate with specific retake advice.
+  * Uploads to presigned URLs and submits as an SDK camera capture, then waits for the document result.
+  * Adds a dependency on `camera`. Liveness is unchanged.
+* **Address verification** (background location): `TrueFaceAddressVerification` and a ready-made `AddressVerificationFlow`.
+  * The user confirms or types their address, accepts a background-location disclosure, and drops a pin at home.
+  * The device then samples location periodically for the merchant's window (default 5 days) and uploads with a scoped sampling token, even when the app is closed. It stops when the server decides.
+  * Android: WorkManager (interval ≥ 15 min) plus a geofence around the pin. Adds `play-services-location` and `androidx.work`. The app must declare `ACCESS_BACKGROUND_LOCATION` itself.
+  * iOS: BGAppRefreshTask (best effort), visits, significant location changes and a region around the pin. No `location` background mode. The app must call `TrueFaceAddressBackground.register()` and add the Info.plist keys.
+* **Liveness upload & recording reliability**:
+  * Upgraded underlying native SDKs to `dev.trueface:trueface-liveness:0.3.2` on Android and `0.3.2` on iOS (`ios-artifact`).
+  * Replaced technical upload error messages (such as `"Failed uploading video"`) with `"Failed to upload, please check your internet connection."` and mapped `uploadFailed` to `LivenessFailureReason.networkError`.
+  * Hardened Android and iOS video finalization and cleanup before uploading.
+
 
 ## 0.3.2
 

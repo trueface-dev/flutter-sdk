@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- Address verification: the plugin declares fine/coarse location; the app
+         opts in to background access (requires a Play Console declaration). -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
     <uses-feature android:name="android.hardware.camera.front"/>
     <application
         android:label="trueface_liveness_example"

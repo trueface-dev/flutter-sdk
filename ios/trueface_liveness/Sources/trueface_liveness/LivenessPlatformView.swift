@@ -64,6 +64,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
 
   private let session = AVCaptureSession()
   private let videoQueue = DispatchQueue(label: "com.trueface.video")
+  private let ciContext = CIContext()
   private let landmarksRequest = VNDetectFaceLandmarksRequest()
   private let antiSpoof: TrueFaceLiveness.AntiSpoofDetector
 
@@ -89,12 +90,17 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
   private var pixelAdaptor: AVAssetWriterInputPixelBufferAdaptor?
   private var recordingStarted = false
   private var recordingFinalized = false
+  private var recordingFinishCompleted = false
+  private var recordingFinalPath: String?
+  private var pendingFinalizeCompletions: [(String?) -> Void] = []
   private var challengesBegan = false
   private var firstFramePTS: CMTime?
   private var videoURL: URL?
 
   private var dynamicFlashColors: [UIColor] = []
   private var dynamicFlashDurationMs: Int = 200
+  private var isRunningFlashChallenge = false
+  private var didRunFlashChallenge = false
   private var lastLightingHintAt: TimeInterval = 0
   private var warmupFrameCount = 0
   private var awaitingAttentiveFrame = false
@@ -328,122 +334,121 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
     didOutput sampleBuffer: CMSampleBuffer,
     from connection: AVCaptureConnection
   ) {
-    guard !resultDelivered, !machine.isFinished else { return }
-    guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+    autoreleasepool {
+      // Allow frames through while awaiting an attentive selfie or running the active flash challenge
+      // even after `machine.isFinished` becomes true, so flash frames are recorded into the MP4.
+      guard !resultDelivered else { return }
+      guard !machine.isFinished || awaitingAttentiveFrame || isRunningFlashChallenge else { return }
+      guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
-    let width = CGFloat(CVPixelBufferGetWidth(pixelBuffer))
-    let height = CGFloat(CVPixelBufferGetHeight(pixelBuffer))
-    let size = CGSize(width: width, height: height)
-    let now = CACurrentMediaTime()
+      let width = CGFloat(CVPixelBufferGetWidth(pixelBuffer))
+      let height = CGFloat(CVPixelBufferGetHeight(pixelBuffer))
+      let size = CGSize(width: width, height: height)
+      let now = CACurrentMediaTime()
 
-    let faces = detectFaces(pixelBuffer, size: size)
-
-    // Append face-present frames to the recorded video (hosted verification).
-    recordFrame(sampleBuffer, pixelBuffer, hasFace: !faces.isEmpty)
-
-    // TODO: remove after calibration — live pose/openness readout.
-    if now - lastDiagAt > 0.5 {
-      lastDiagAt = now
-      let msg: String
-      if let f = faces.first {
-        pitchMin = min(pitchMin, f.eulerX)
-        pitchMax = max(pitchMax, f.eulerX)
-        let aspect = f.box.height / max(f.box.width, 1)
-        aspectMin = min(aspectMin, aspect)
-        aspectMax = max(aspectMax, aspect)
-        msg = String(
-          format: "pitch=%.0f(%.0f/%.0f) asp=%.2f(%.2f/%.2f) smile=%.2f",
-          f.eulerX, pitchMin, pitchMax, aspect, aspectMin, aspectMax, f.smiling ?? -1)
-      } else {
-        msg = "no face"
+      // During flash challenge, keep recording frames without running full Vision or overwriting selfies.
+      if isRunningFlashChallenge {
+        recordFrame(sampleBuffer, pixelBuffer, hasFace: true)
+        return
       }
-      sendEvent(["type": "debug", "message": msg])
-    }
 
-    var luminance: CGFloat?
-    if faces.count == 1 {
-      let face = faces[0]
-      let stats = grayStats(pixelBuffer: pixelBuffer, faceBox: face.box)
-      luminance = stats?.luma
+      let faces = detectFaces(pixelBuffer, size: size)
 
-      let leftOpen = face.leftEyeOpen ?? 0
-      let rightOpen = face.rightEyeOpen ?? 0
-      let absY = abs(face.eulerY)
-      let absX = abs(face.eulerX)
+      // Append face-present frames to the recorded video (hosted verification).
+      recordFrame(sampleBuffer, pixelBuffer, hasFace: !faces.isEmpty)
 
-      if let encoded = encodeFaceCrop(pixelBuffer: pixelBuffer, faceBox: face.box) {
-        lastCapturedJPEG = encoded
+      var luminance: CGFloat?
+      if faces.count == 1 {
+        let face = faces[0]
+        let stats = grayStats(pixelBuffer: pixelBuffer, faceBox: face.box)
+        luminance = stats?.luma
+
+        let leftOpen = face.leftEyeOpen ?? 0
+        let rightOpen = face.rightEyeOpen ?? 0
+        let absY = abs(face.eulerY)
+        let absX = abs(face.eulerX)
 
         let minEye = min(leftOpen, rightOpen)
         let eyesScore = leftOpen + rightOpen
-        if minEye >= 0.20 && eyesScore > bestEyesOpenScore {
-          bestEyesOpenScore = eyesScore
-          bestEyesOpenJPEG = encoded
-        }
 
         let deltaX = abs(face.box.midX - size.width * 0.5) / size.width
         let deltaY = abs(face.box.midY - size.height * 0.5) / size.height
         let isCentered = deltaX <= 0.18 && deltaY <= 0.20
         let centeringScore = (max(0, 1.0 - (deltaX / 0.18)) + max(0, 1.0 - (deltaY / 0.20))) * 10.0
 
-        let minEye = min(leftOpen, rightOpen)
         let sharpness = stats?.sharpness ?? 0
-        // Evaluate face attentiveness: both eyes open, strictly frontal (<= 10 deg), centered, sharp focus
-        if minEye >= 0.22 && absY <= 10 && absX <= 10 && isCentered {
-          let frontalScore = max(0, 10.0 - absY) + max(0, 10.0 - absX)
-          let score = (eyesScore * 10.0) + frontalScore + centeringScore + (min(sharpness, 30.0) / 3.0)
-          if score > bestAttentiveScore {
-            bestAttentiveScore = score
+        let isAttentive = minEye >= 0.35 && absY <= 10 && absX <= 10 && isCentered
+        let frontalScore = max(0, 10.0 - absY) + max(0, 10.0 - absX)
+        let attentiveScore = isAttentive
+          ? (eyesScore * 10.0) + frontalScore + centeringScore + (min(sharpness, 30.0) / 3.0)
+          : -1
+
+        // Only JPEG-encode when this frame improves our best candidate (avoids 30fps full-res encoding).
+        let needsEncode = (lastCapturedJPEG == nil) ||
+          (minEye >= 0.20 && eyesScore > bestEyesOpenScore) ||
+          (isAttentive && attentiveScore > bestAttentiveScore)
+
+        if warmupFrameCount >= 8 && needsEncode,
+           let encoded = encodeFaceCrop(pixelBuffer: pixelBuffer, faceBox: face.box) {
+          lastCapturedJPEG = encoded
+
+          if minEye >= 0.20 && eyesScore > bestEyesOpenScore {
+            bestEyesOpenScore = eyesScore
+            bestEyesOpenJPEG = encoded
+          }
+
+          if isAttentive && attentiveScore > bestAttentiveScore {
+            bestAttentiveScore = attentiveScore
             bestAttentiveJPEG = encoded
           }
         }
+
+        let current = machine.currentChallenge
+        antiSpoof.ingest(
+          TrueFaceLiveness.AntiSpoofSample(
+            timestamp: now,
+            faceBox: face.box,
+            eulerY: face.eulerY,
+            nose: face.nose,
+            leftCheek: face.leftCheek,
+            rightCheek: face.rightCheek,
+            sharpness: stats?.sharpness ?? 0,
+            isTurnChallenge: current == .turnLeft || current == .turnRight
+          ))
+      } else {
+        let centerBox = CGRect(x: size.width * 0.25, y: size.height * 0.25, width: size.width * 0.50, height: size.height * 0.50)
+        luminance = grayStats(pixelBuffer: pixelBuffer, faceBox: centerBox)?.luma
       }
 
-      let current = machine.currentChallenge
-      antiSpoof.ingest(
-        TrueFaceLiveness.AntiSpoofSample(
+      warmupFrameCount += 1
+
+      if warmupFrameCount >= 8, let luma = luminance {
+        if luma < 55.0 && now - lastLightingHintAt > 0.8 {
+          lastLightingHintAt = now
+          sendEvent(["type": "hint", "code": "faceTooDark"])
+        } else if luma > 230.0 && now - lastLightingHintAt > 0.8 {
+          lastLightingHintAt = now
+          sendEvent(["type": "hint", "code": "faceTooBright"])
+        }
+      }
+
+      if awaitingAttentiveFrame {
+        if bestAttentiveJPEG != nil || now >= awaitingAttentiveDeadline {
+          awaitingAttentiveFrame = false
+          proceedToFlashAndFinalize(spoofScore: cachedSpoofScore)
+        }
+        return
+      }
+
+      let effects = machine.process(
+        TrueFaceLiveness.FrameObservation(
           timestamp: now,
-          faceBox: face.box,
-          eulerY: face.eulerY,
-          nose: face.nose,
-          leftCheek: face.leftCheek,
-          rightCheek: face.rightCheek,
-          sharpness: stats?.sharpness ?? 0,
-          isTurnChallenge: current == .turnLeft || current == .turnRight
+          imageSize: size,
+          faces: faces,
+          faceLuminance: luminance
         ))
-    } else {
-      let centerBox = CGRect(x: size.width * 0.25, y: size.height * 0.25, width: size.width * 0.50, height: size.height * 0.50)
-      luminance = grayStats(pixelBuffer: pixelBuffer, faceBox: centerBox)?.luma
+      handle(effects)
     }
-
-    warmupFrameCount += 1
-
-    if warmupFrameCount >= 8, let luma = luminance {
-      if luma < 55.0 && now - lastLightingHintAt > 0.8 {
-        lastLightingHintAt = now
-        sendEvent(["type": "hint", "code": "faceTooDark"])
-      } else if luma > 230.0 && now - lastLightingHintAt > 0.8 {
-        lastLightingHintAt = now
-        sendEvent(["type": "hint", "code": "faceTooBright"])
-      }
-    }
-
-    if awaitingAttentiveFrame {
-      if bestAttentiveJPEG != nil || now >= awaitingAttentiveDeadline {
-        awaitingAttentiveFrame = false
-        proceedToFlashAndFinalize(spoofScore: cachedSpoofScore)
-      }
-      return
-    }
-
-    let effects = machine.process(
-      TrueFaceLiveness.FrameObservation(
-        timestamp: now,
-        imageSize: size,
-        faces: faces,
-        faceLuminance: luminance
-      ))
-    handle(effects)
   }
 
   // MARK: - Vision detection
@@ -633,14 +638,18 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
     let activeDuration = !config.flashColors.isEmpty ? config.flashDurationMs : dynamicFlashDurationMs
 
     if !activeColors.isEmpty {
+      isRunningFlashChallenge = true
+      didRunFlashChallenge = true
       DispatchQueue.main.async {
         self.runFlashChallenge(colors: activeColors, durationMs: activeDuration) {
           self.videoQueue.async {
+            self.isRunningFlashChallenge = false
             self.finalizeAndDeliver(spoofScore: spoofScore)
           }
         }
       }
     } else {
+      didRunFlashChallenge = false
       finalizeAndDeliver(spoofScore: spoofScore)
     }
   }
@@ -688,6 +697,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
       return
     }
     resultDelivered = true
+    session.stopRunning()
     var result: [String: Any] = [
       "success": true,
       "imageBase64": encoded.data.base64EncodedString(),
@@ -735,10 +745,12 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
       videoData: videoData,
       completedChallenges: completed,
       onDeviceSpoofScore: score,
+      flashExecuted: didRunFlashChallenge,
       onProgress: { [weak self] type, progress in
         self?.sendEvent(["type": type, "progress": progress])
       },
       onSuccess: { [weak self] status in
+        if let vp = videoPath { try? FileManager.default.removeItem(atPath: vp) }
         guard let self = self else { return }
         var finalMap = resultMap
         finalMap["verificationStatus"] = status
@@ -746,7 +758,14 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
         self.sendResult(finalMap)
       },
       onError: { [weak self] reason, message in
+        if let vp = videoPath { try? FileManager.default.removeItem(atPath: vp) }
         guard let self = self else { return }
+        if reason == "uploadFailed" {
+          self.sendEvent([
+            "type": "uploadFailed",
+            "message": message ?? "Failed to upload, please check your internet connection."
+          ])
+        }
         var failMap: [String: Any] = [
           "success": false,
           "failureReason": reason,
@@ -835,7 +854,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
     guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else {
       return false
     }
-    let maxDim: CGFloat = 640
+    let maxDim: CGFloat = 720
     let scale = min(1.0, maxDim / CGFloat(max(width, height)))
     let targetW = Int((CGFloat(width) * scale).rounded()) & ~1
     let targetH = Int((CGFloat(height) * scale).rounded()) & ~1
@@ -844,9 +863,9 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
       AVVideoWidthKey: targetW,
       AVVideoHeightKey: targetH,
       AVVideoCompressionPropertiesKey: [
-        AVVideoAverageBitRateKey: 600_000,
-        AVVideoExpectedSourceFrameRateKey: 15,
-        AVVideoMaxKeyFrameIntervalKey: 15
+        AVVideoAverageBitRateKey: 1_500_000,
+        AVVideoExpectedSourceFrameRateKey: 30,
+        AVVideoMaxKeyFrameIntervalKey: 30
       ]
     ]
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
@@ -867,15 +886,32 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
   }
 
   /// Finishes writing and hands back the file path (nil if no/failed recording).
+  /// Safely queues callers if `finishWriting` is already in flight (e.g. 20s duration cap).
   private func finalizeRecording(completion: ((String?) -> Void)?) {
     guard recordingStarted else { completion?(nil); return }
-    if recordingFinalized { completion?(videoURL?.path); return }
+    if recordingFinishCompleted {
+      completion?(recordingFinalPath)
+      return
+    }
+    if let completion { pendingFinalizeCompletions.append(completion) }
+    if recordingFinalized {
+      return
+    }
     recordingFinalized = true
     writerInput?.markAsFinished()
     let url = videoURL
     assetWriter?.finishWriting { [weak self] in
-      let ok = self?.assetWriter?.status == .completed
-      completion?(ok ? url?.path : nil)
+      guard let self else { return }
+      self.videoQueue.async {
+        let ok = self.assetWriter?.status == .completed
+        self.recordingFinalPath = ok ? url?.path : nil
+        self.recordingFinishCompleted = true
+        let callbacks = self.pendingFinalizeCompletions
+        self.pendingFinalizeCompletions.removeAll()
+        for cb in callbacks {
+          cb(self.recordingFinalPath)
+        }
+      }
     }
   }
 
@@ -899,7 +935,12 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
     pixelAdaptor = nil
     recordingStarted = false
     recordingFinalized = false
+    recordingFinishCompleted = false
+    recordingFinalPath = nil
+    pendingFinalizeCompletions.removeAll()
     challengesBegan = false
+    isRunningFlashChallenge = false
+    didRunFlashChallenge = false
     firstFramePTS = nil
     videoURL = nil
   }
@@ -991,8 +1032,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
     pixelBuffer: CVPixelBuffer, faceBox: CGRect
   ) -> (data: Data, width: Int, height: Int)? {
     let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-    let context = CIContext()
-    guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else { return nil }
+    guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return nil }
     let image = UIImage(cgImage: cgImage)
     let quality = CGFloat(config.imageQuality) / 100.0
     guard let data = image.jpegData(compressionQuality: quality) else { return nil }

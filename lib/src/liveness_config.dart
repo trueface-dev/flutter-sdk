@@ -133,7 +133,7 @@ class LivenessConfig {
       'enablePassiveAntiSpoof': enablePassiveAntiSpoof,
       'spoofScoreThreshold': spoofScoreThreshold,
       'cameraLensDirection': cameraLensDirection.name,
-      'recordVideo': recordVideoOverride ?? recordVideo,
+      'recordVideo': recordVideoOverride ?? (hasBackend || recordVideo),
       'videoMaxDurationMs': videoMaxDurationMsOverride ?? videoMaxDurationMs,
       'showInstructions': showInstructions,
       'flashColors': flashColorsOverride ?? flashColors,

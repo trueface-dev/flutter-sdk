@@ -28,6 +28,20 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>The camera is used to verify that a live person is present (liveness detection).</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Your location is used to mark your home when you verify your address.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>To verify your address, your location is checked in the background, mostly overnight, for a few days. It stops automatically when verification is done.</string>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>dev.trueface.address.refresh</string>
+		<string>dev.trueface.address.upload</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>processing</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

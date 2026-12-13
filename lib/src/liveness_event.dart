@@ -33,7 +33,7 @@ sealed class LivenessEvent {
       ),
       'verifying' => const LivenessVerifyingEvent(),
       'uploadFailed' => LivenessUploadFailedEvent(
-        map['message'] as String? ?? 'Upload failed',
+        map['message'] as String? ?? 'Failed to upload, please check your internet connection.',
       ),
       _ => UnknownLivenessEvent(type, map),
     };

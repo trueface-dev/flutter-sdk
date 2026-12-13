@@ -91,10 +91,14 @@ dependencies {
     implementation("com.google.mlkit:face-detection:16.1.7")
 
     // Standalone TrueFace Android Liveness SDK
-    implementation("dev.trueface:trueface-liveness:0.3.1")
+    implementation("dev.trueface:trueface-liveness:0.3.2")
 
     // OkHttp for networking
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // Address verification: background location sampling.
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+    implementation("androidx.work:work-runtime:2.10.1")
 
     testImplementation("org.jetbrains.kotlin:kotlin-test")
     testImplementation("org.mockito:mockito-core:5.0.0")

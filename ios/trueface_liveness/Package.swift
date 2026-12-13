@@ -17,7 +17,7 @@ let package = Package(
         .package(name: "FlutterFramework", path: "../FlutterFramework"),
         .package(
             url: "https://github.com/trueface-dev/ios-artifact.git",
-            from: "0.2.9"
+            from: "0.3.2"
         )
     ],
     targets: [
@@ -33,7 +33,9 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("CoreImage"),
-                .linkedFramework("Vision")
+                .linkedFramework("Vision"),
+                .linkedFramework("CoreLocation"),
+                .linkedFramework("BackgroundTasks")
             ]
         )
     ]

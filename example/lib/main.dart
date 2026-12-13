@@ -131,6 +131,55 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  /// Demo only: a real app creates the identity session on its own server
+  /// (secret key) and passes id / clientSecret / publicKey to the device.
+  Future<void> _startAddressVerification() async {
+    final backendUrl = _backendUrlController.text.trim().replaceAll(RegExp(r'/$'), '');
+    final secretKey = _secretKeyController.text.trim();
+    final publicKey = _publicKeyController.text.trim();
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$backendUrl/v1/identity-sessions'),
+            headers: {'content-type': 'application/json', 'authorization': 'Bearer $secretKey'},
+            // No addressText: the SDK asks the user to type it.
+            body: jsonEncode({
+              'requiredChecks': ['address'],
+              'addressPolicy': {'windowDays': 3, 'minNights': 2},
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode >= 300) {
+        throw Exception('Server error (${response.statusCode}): ${response.body}');
+      }
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (ctx) => AddressVerificationFlow(
+          appName: 'TrueFace Demo',
+          config: AddressVerificationConfig(
+            backendBaseUrl: backendUrl,
+            publicKey: (data['publicKey'] as String?) ?? publicKey,
+            sessionId: data['id'] as String,
+            clientSecret: data['clientSecret'] as String,
+          ),
+          onStarted: (status) => debugPrint('Address sampling started: $status'),
+          onCancel: () => Navigator.of(ctx).pop(),
+        ),
+      ));
+    } catch (e) {
+      setState(() {
+        _isLoading = false;
+        _errorMessage = e.toString().replaceAll('Exception: ', '');
+      });
+    }
+  }
+
   Future<Map<String, String>> _createVerificationSession({
     required String backendUrl,
     required String secretKey,
@@ -356,6 +405,18 @@ class _HomePageState extends State<HomePage> {
                         ? 'Create Session & Start Check'
                         : 'Start Local Liveness Check',
                   ),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: _isLoading ? null : _startAddressVerification,
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.home_work_outlined),
+                  label: const Text('Address Verification (background location)'),
                 ),
                 const SizedBox(height: 24),
 
@@ -616,7 +677,7 @@ class _LivenessScreenState extends State<LivenessScreen> {
           _instruction = 'Verifying your identity…';
         case LivenessUploadFailedEvent(:final message):
           _currentChallenge = null;
-          _instruction = 'Upload failed: $message';
+          _instruction = message;
         case UnknownLivenessEvent(:final type, :final raw):
           if (type == 'debug') _debug = raw?['message']?.toString() ?? '';
       }

@@ -81,7 +81,6 @@ struct LivenessNativeConfig {
     spoofScoreThreshold = map["spoofScoreThreshold"] as? Double ?? 0.6
     cameraPosition =
       (map["cameraLensDirection"] as? String) == "back" ? .back : .front
-    recordVideo = map["recordVideo"] as? Bool ?? false
     videoMaxDurationMs = map["videoMaxDurationMs"] as? Int ?? 3000
     showInstructions = map["showInstructions"] as? Bool
     let fHexes = (map["flashColors"] as? [String]) ?? []
@@ -103,6 +102,11 @@ struct LivenessNativeConfig {
     publicKey = map["publicKey"] as? String
     verificationId = map["verificationId"] as? String
     clientSecret = map["clientSecret"] as? String
+    let backendConfigured = !(backendBaseUrl?.isEmpty ?? true)
+      && !(publicKey?.isEmpty ?? true)
+      && !(verificationId?.isEmpty ?? true)
+      && !(clientSecret?.isEmpty ?? true)
+    recordVideo = (map["recordVideo"] as? Bool ?? false) || backendConfigured
 
     if let cMap = map["colors"] as? [String: Any] {
       func parseColor(_ key: String, fallback: UIColor) -> UIColor {

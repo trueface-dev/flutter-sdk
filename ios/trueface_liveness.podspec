@@ -4,7 +4,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'trueface_liveness'
-  s.version          = '0.3.2'
+  s.version          = '0.4.0'
   s.summary          = 'Active + passive liveness detection for Flutter.'
   s.description      = <<-DESC
 AVFoundation + Apple Vision based liveness detection (challenge/response and
@@ -19,13 +19,14 @@ passive anti-spoofing) exposed to Flutter as a platform view.
   # iOS face detection uses Apple's built-in Vision framework (no third-party
   # dependency); Vision exposes face pitch on iOS 15+.
   s.platform = :ios, '15.0'
-  s.frameworks = 'AVFoundation', 'Vision', 'CoreImage'
+  # CoreLocation + BackgroundTasks: address verification (background location sampling).
+  s.frameworks = 'AVFoundation', 'Vision', 'CoreImage', 'CoreLocation', 'BackgroundTasks'
 
   s.prepare_command = <<-CMD
     if [ -f ../../ios-sdk/build/TrueFaceLiveness.xcframework.zip ]; then
       cp ../../ios-sdk/build/TrueFaceLiveness.xcframework.zip .
     else
-      curl -L -o TrueFaceLiveness.xcframework.zip https://github.com/trueface-dev/ios-artifact/releases/download/v0.3.1/TrueFaceLiveness.xcframework.zip
+      curl -L -o TrueFaceLiveness.xcframework.zip https://github.com/trueface-dev/ios-artifact/releases/download/v0.3.2/TrueFaceLiveness.xcframework.zip
     fi
     unzip -o TrueFaceLiveness.xcframework.zip
     rm TrueFaceLiveness.xcframework.zip
