@@ -1,3 +1,14 @@
+## 0.4.1
+
+* **Wait for the liveness result** (opt-in): new `LivenessConfig.waitForResult` and `waitTimeout` (default 30 s).
+  * In hosted mode the session stays open on "Verifying..." until the backend decides. `LivenessResult.verificationStatus` then carries `approved`, `rejected` or `failed`, so your backend needs one confirming `GET /v1/verifications/:id` instead of a long poll.
+  * On timeout the status is still `processing`. `LivenessVerifyingEvent` is emitted while waiting.
+  * Always confirm the verdict server-side with your secret key; the client result is informational.
+* **Prompts**: on-screen text no longer describes which anti-spoofing checks run.
+* **Docs**: `recordVideo` is documented as on-device only. Video is always recorded when a backend is configured.
+* Upgraded underlying native SDKs to `dev.trueface:trueface-liveness:0.3.3` on Android and `0.3.3` on iOS (`ios-artifact`).
+* **iOS: Swift Package Manager only.** The native binary now comes only from `ios-artifact` through `Package.swift`. The plugin no longer bundles a copy of the XCFramework. Apps that still use CocoaPods for this plugin get an error during `pod install` asking them to enable Swift Package Manager.
+
 ## 0.4.0
 
 * **Document verification**: new `DocumentCaptureView` for identity sessions (passport, NIN slip, driver's licence).
@@ -9,9 +20,8 @@
   * The device then samples location periodically for the merchant's window (default 5 days) and uploads with a scoped sampling token, even when the app is closed. It stops when the server decides.
   * Android: WorkManager (interval ≥ 15 min) plus a geofence around the pin. Adds `play-services-location` and `androidx.work`. The app must declare `ACCESS_BACKGROUND_LOCATION` itself.
   * iOS: BGAppRefreshTask (best effort), visits, significant location changes and a region around the pin. No `location` background mode. The app must call `TrueFaceAddressBackground.register()` and add the Info.plist keys.
-* **Liveness upload & recording reliability**:
+* **Liveness upload reliability**:
   * Upgraded underlying native SDKs to `dev.trueface:trueface-liveness:0.3.2` on Android and `0.3.2` on iOS (`ios-artifact`).
-  * Replaced technical upload error messages (such as `"Failed uploading video"`) with `"Failed to upload, please check your internet connection."` and mapped `uploadFailed` to `LivenessFailureReason.networkError`.
   * Hardened Android and iOS video finalization and cleanup before uploading.
 
 

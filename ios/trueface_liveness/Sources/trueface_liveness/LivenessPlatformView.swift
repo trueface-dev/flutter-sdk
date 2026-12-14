@@ -655,7 +655,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
   }
 
   private func runFlashChallenge(colors: [UIColor], durationMs: Int, completion: @escaping () -> Void) {
-    sendEvent(["type": "instruction", "instruction": "Hold steady — analyzing reflection..."])
+    sendEvent(["type": "instruction", "instruction": "Hold still..."])
     let targetView = previewView.window ?? previewView
     let overlay = UIView(frame: targetView.bounds)
     overlay.backgroundColor = .clear
@@ -752,10 +752,27 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
       onSuccess: { [weak self] status in
         if let vp = videoPath { try? FileManager.default.removeItem(atPath: vp) }
         guard let self = self else { return }
-        var finalMap = resultMap
-        finalMap["verificationStatus"] = status
-        finalMap["success"] = (status == "approved" || status == "completed" || status == "processing")
-        self.sendResult(finalMap)
+        // `success` means the session completed; the verdict is in
+        // verificationStatus (`processing` = not decided yet).
+        let deliver: (String) -> Void = { [weak self] final in
+          var finalMap = resultMap
+          finalMap["verificationStatus"] = final
+          finalMap["success"] = (final == "approved" || final == "completed" || final == "processing")
+          self?.sendResult(finalMap)
+        }
+        if self.config.waitForResult && status == "processing" {
+          self.sendEvent(["type": "verifying"])
+          TrueFaceLiveness.HostedVerificationClient.waitForFinalStatus(
+            backendUrl: backendUrl,
+            verificationId: verificationId,
+            publicKey: publicKey,
+            clientSecret: clientSecret,
+            timeout: TimeInterval(self.config.waitTimeoutMs) / 1000,
+            onDone: deliver
+          )
+        } else {
+          deliver(status)
+        }
       },
       onError: { [weak self] reason, message in
         if let vp = videoPath { try? FileManager.default.removeItem(atPath: vp) }

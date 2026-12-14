@@ -29,6 +29,8 @@ class LivenessConfig {
     this.flashColors,
     this.flashDurationMs = 150,
     this.colors = const TrueFaceColors(),
+    this.waitForResult = false,
+    this.waitTimeout = const Duration(seconds: 30),
   }) : assert(numberOfChallenges > 0),
        assert(imageQuality >= 1 && imageQuality <= 100),
        assert(spoofScoreThreshold >= 0 && spoofScoreThreshold <= 1),
@@ -94,8 +96,8 @@ class LivenessConfig {
   /// Optional override to control whether pre-session instructions screen is shown.
   final bool? showInstructions;
 
-  /// Optional sequence of hex color codes (e.g. `["#00F0FF", "#FF0055"]`) for
-  /// active screen flash spectral reflection challenge.
+  /// Server-issued colour sequence shown during capture. Normally set by the
+  /// backend; leave null.
   final List<String>? flashColors;
 
   /// Duration of each color flash step in milliseconds (default 150ms).
@@ -103,6 +105,16 @@ class LivenessConfig {
 
   /// Customizable colors for the liveness UI elements.
   final TrueFaceColors colors;
+
+  /// Hosted only: keep the session open until the backend has decided
+  /// (up to [waitTimeout]) so [LivenessResult.verificationStatus] carries the
+  /// verdict and your backend needs one confirming GET instead of a long poll.
+  /// On timeout the status is still `processing`. Always confirm the verdict
+  /// server-side with your secret key; the client result is informational.
+  final bool waitForResult;
+
+  /// Upper bound for [waitForResult].
+  final Duration waitTimeout;
 
   /// Whether a full hosted-verification session is configured.
   bool get hasBackend =>
@@ -143,6 +155,8 @@ class LivenessConfig {
       'verificationId': verificationId,
       'clientSecret': clientSecret,
       'colors': colors.toMap(),
+      'waitForResult': waitForResult,
+      'waitTimeoutMs': waitTimeout.inMilliseconds,
     };
   }
 }

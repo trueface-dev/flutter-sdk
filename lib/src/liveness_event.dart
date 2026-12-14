@@ -40,7 +40,7 @@ sealed class LivenessEvent {
   }
 }
 
-/// Emitted when an instruction prompt should be displayed (e.g. during spectral flash).
+/// Emitted when an instruction prompt should be displayed (e.g. "Hold still...").
 class LivenessInstructionEvent extends LivenessEvent {
   const LivenessInstructionEvent({required this.instruction});
   final String instruction;

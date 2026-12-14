@@ -51,6 +51,8 @@ struct LivenessNativeConfig {
   let verificationId: String?
   let clientSecret: String?
   let colors: TrueFaceColors
+  let waitForResult: Bool
+  let waitTimeoutMs: Int
 
   var hasBackend: Bool {
     guard let b = backendBaseUrl, !b.isEmpty,
@@ -99,6 +101,8 @@ struct LivenessNativeConfig {
     }
     flashDurationMs = map["flashDurationMs"] as? Int ?? 150
     backendBaseUrl = (map["backendBaseUrl"] as? String) ?? "https://api.trueface.dev"
+    waitForResult = (map["waitForResult"] as? Bool) ?? false
+    waitTimeoutMs = max(1000, (map["waitTimeoutMs"] as? NSNumber)?.intValue ?? 30000)
     publicKey = map["publicKey"] as? String
     verificationId = map["verificationId"] as? String
     clientSecret = map["clientSecret"] as? String

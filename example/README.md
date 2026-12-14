@@ -2,6 +2,21 @@
 
 Demonstrates how to use the trueface_liveness plugin.
 
+## Running on iOS
+
+The plugin supports iOS through Swift Package Manager only.
+
+The plugin checkout's folder **must be named `trueface_liveness`**. Otherwise Xcode
+fails with "unable to override package 'trueface_liveness' because its identity
+'...' doesn't match". Clone it like this:
+
+```bash
+git clone <repo-url> trueface_liveness
+cd trueface_liveness/example && flutter run
+```
+
+Apps that install the plugin from pub.dev are not affected.
+
 ## Getting Started
 
 This project is a starting point for a Flutter application.

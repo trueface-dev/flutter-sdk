@@ -96,7 +96,9 @@ internal class LivenessConfigParams private constructor(
     val publicKey: String?,
     val verificationId: String?,
     val clientSecret: String?,
-    val colorsMap: Map<*, *>?
+    val colorsMap: Map<*, *>?,
+    val waitForResult: Boolean,
+    val waitTimeoutMs: Long
 ) {
     val hasBackend: Boolean
         get() = !backendBaseUrl.isNullOrBlank() &&
@@ -140,7 +142,9 @@ internal class LivenessConfigParams private constructor(
                 publicKey = publicKey,
                 verificationId = verificationId,
                 clientSecret = clientSecret,
-                colorsMap = map["colors"] as? Map<*, *>
+                colorsMap = map["colors"] as? Map<*, *>,
+                waitForResult = map["waitForResult"] as? Boolean ?: false,
+                waitTimeoutMs = ((map["waitTimeoutMs"] as? Number)?.toLong() ?: 30_000L).coerceAtLeast(1_000L)
             )
         }
     }
@@ -851,7 +855,7 @@ internal class LivenessView(
             return
         }
 
-        channel.invokeMethod("onEvent", mapOf("type" to "instruction", "instruction" to "Hold steady — analyzing reflection..."))
+        channel.invokeMethod("onEvent", mapOf("type" to "instruction", "instruction" to "Hold still..."))
 
         val targetView = (previewView.rootView as? ViewGroup) ?: previewView
         val flashOverlay = View(targetView.context).apply {
@@ -1045,10 +1049,22 @@ internal class LivenessView(
 
                 override fun onSuccess(verificationStatus: String) {
                     vf?.delete()
-                    val finalMap = resultMap.toMutableMap()
-                    finalMap["verificationStatus"] = verificationStatus
-                    finalMap["success"] = (verificationStatus == "approved" || verificationStatus == "completed" || verificationStatus == "processing")
-                    mainHandler.post { sendResult(finalMap) }
+                    // `success` means the session completed; the verdict is in
+                    // verificationStatus (`processing` = not decided yet).
+                    val deliver: (String) -> Unit = { status ->
+                        val finalMap = resultMap.toMutableMap()
+                        finalMap["verificationStatus"] = status
+                        finalMap["success"] = status == "approved" || status == "completed" || status == "processing"
+                        mainHandler.post { sendResult(finalMap) }
+                    }
+                    if (config.waitForResult && verificationStatus == "processing") {
+                        mainHandler.post { channel.invokeMethod("onEvent", mapOf("type" to "verifying")) }
+                        dev.trueface.liveness.HostedVerificationClient.waitForFinalStatus(
+                            backendUrl, verificationId, publicKey, clientSecret, config.waitTimeoutMs, deliver
+                        )
+                    } else {
+                        deliver(verificationStatus)
+                    }
                 }
 
                 override fun onError(reason: String, message: String?) {

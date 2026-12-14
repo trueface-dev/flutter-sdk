@@ -41,15 +41,22 @@ Add the plugin to your Flutter application:
 
 ```yaml
 dependencies:
-  trueface_liveness: ^0.2.6
+  trueface_liveness: ^0.4.1
 ```
 
-Flutter 3.44 and later resolves the iOS implementation with Swift Package
-Manager. The plugin depends on the public
+**iOS requires Swift Package Manager.** The plugin depends on the public
 [`trueface-dev/ios-artifact`](https://github.com/trueface-dev/ios-artifact)
-package from version `0.2.6`, which distributes the native SDK as a binary
-XCFramework. CocoaPods remains supported for Flutter projects that have not yet
-migrated to Swift Package Manager.
+package (from version `0.3.3`), which distributes the native SDK as a binary
+XCFramework. CocoaPods is not supported: `pod install` stops with an error
+telling you to enable Swift Package Manager.
+
+Swift Package Manager is on by default in current Flutter releases. If your app
+turned it off, turn it back on:
+
+```bash
+flutter config --enable-swift-package-manager
+flutter clean && flutter run
+```
 
 ## Permissions
 
@@ -312,6 +319,19 @@ LivenessCameraView(
 | `publicKey` | `String?` | `null` | Merchant publishable key (`pk_...`). |
 | `verificationId` | `String?` | `null` | Session ID returned from server session creation. |
 | `clientSecret` | `String?` | `null` | Client secret (`vs_...`) returned alongside verification ID. |
-| `recordVideo` | `bool` | `false` | Enable video recording during challenges (auto-enabled for backend). |
+| `recordVideo` | `bool` | `false` | On-device mode only. Ignored when a backend is configured: video is always recorded then, because the server's liveness check needs it. |
+| `waitForResult` | `bool` | `false` | Hosted only. Keep the session open until the backend decides, so `verificationStatus` carries the verdict. See [Waiting for the result](#waiting-for-the-result). |
+| `waitTimeout` | `Duration` | `30s` | Upper bound for `waitForResult`. On timeout the status is `processing`. |
 | `showInstructions` | `bool?` | `null` | Controls pre-session instruction card visibility. |
 | `colors` | `TrueFaceColors` | `TrueFaceColors()` | Full color theme override for native views. |
+
+### Waiting for the result
+
+By default the SDK returns as soon as the capture is submitted, usually with status `processing`. The liveness check then finishes on the server, and your backend learns the result from the webhook or `GET /v1/verifications/:id`.
+
+Turn on `waitForResult: true` to keep the screen open ("Verifying...") until the server decides, for up to the timeout (default 30 s). The SDK then returns the final status: `approved`, `rejected` or `failed`. Your backend then needs **one** `GET /v1/verifications/:id` call to confirm, instead of polling.
+
+- If the timeout passes first, the status is still `processing`. Handle it as "submitted": fall back to the webhook or a poll.
+- The status the SDK returns is for your UI only. **Always confirm the verdict on your server** with your secret key before acting on it.
+
+While it waits, the SDK emits `LivenessVerifyingEvent`. `LivenessResult.verificationStatus` holds the final status, or `processing` if it timed out.
