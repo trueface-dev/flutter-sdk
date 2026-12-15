@@ -1,3 +1,7 @@
+## 0.4.2
+* **Debugging**: each verification now records the SDK that completed it (`sdkVersion`, e.g. `flutter/0.4.2 android/0.3.4`), shown on the dashboard.
+* Upgraded underlying native SDKs to `dev.trueface:trueface-liveness:0.3.4` on Android and `0.3.4` on iOS (`ios-artifact`).
+
 ## 0.4.1
 
 * **Wait for the liveness result** (opt-in): new `LivenessConfig.waitForResult` and `waitTimeout` (default 30 s).

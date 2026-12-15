@@ -174,7 +174,16 @@ internal class LivenessView(
          * side has set its MethodCallHandler by the time `onResult` arrives.
          */
         private const val EARLY_RESULT_DELAY_MS = 400L
+
+        /** Recorded video frame rate; the backend samples only 8 frames per clip. */
+        private val VIDEO_TARGET_FPS = android.util.Range(15, 15)
+        /** 1.2 Mbps ≈ 600 KB for a 4 s clip. */
+        private const val VIDEO_TARGET_BITRATE = 1_200_000
     }
+
+    // Upload URLs fetched while challenges run, so the final upload skips that round trip.
+    @Volatile private var prefetchedUploadTargets: dev.trueface.liveness.HostedVerificationClient.UploadTargets? = null
+    private var uploadUrlPrefetchStarted = false
 
     private val appContext: Context = context.applicationContext
     private val config = LivenessConfigParams.fromMap(params)
@@ -452,15 +461,22 @@ internal class LivenessView(
             if (config.recordVideo) {
                 // CameraX cannot reliably bind 4 use cases; drop ImageCapture
                 // and record with VideoCapture (Preview + Analysis + Video).
+                // 480p @ 15 fps, 1.2 Mbps (~600 KB for 4 s). The backend samples
+                // 8 frames and shrinks face crops to <=160px, so nothing is lost;
+                // don't go much lower on bitrate (compression flattens the
+                // texture the injection/moire cues rely on).
                 val recorder = Recorder.Builder()
                     .setQualitySelector(
                         QualitySelector.from(
-                            Quality.HD,
+                            Quality.SD,
                             FallbackStrategy.lowerQualityOrHigherThan(Quality.SD),
                         ),
                     )
+                    .setTargetVideoEncodingBitRate(VIDEO_TARGET_BITRATE)
                     .build()
-                val vc = VideoCapture.withOutput(recorder)
+                val vc = VideoCapture.Builder(recorder)
+                    .setTargetFrameRate(VIDEO_TARGET_FPS)
+                    .build()
                 videoCapture = vc
                 provider.bindToLifecycle(this, selector, preview, analysis, vc)
             } else {
@@ -799,6 +815,7 @@ internal class LivenessView(
             if (event["type"] == "challengeStarted" && config.recordVideo && recording == null) {
                 startVideoRecording()
             }
+            if (event["type"] == "challengeStarted") prefetchUploadUrlsIfNeeded()
             channel.invokeMethod("onEvent", event)
         }
     }
@@ -1014,6 +1031,19 @@ internal class LivenessView(
         }
     }
 
+    /** Main thread. Fetches the presigned upload URLs once, early. */
+    private fun prefetchUploadUrlsIfNeeded() {
+        if (uploadUrlPrefetchStarted) return
+        val backendUrl = config.backendBaseUrl ?: return
+        val verificationId = config.verificationId ?: return
+        val publicKey = config.publicKey ?: return
+        val clientSecret = config.clientSecret ?: return
+        uploadUrlPrefetchStarted = true
+        dev.trueface.liveness.HostedVerificationClient.prefetchUploadUrls(
+            backendUrl, verificationId, publicKey, clientSecret
+        ) { targets -> prefetchedUploadTargets = targets }
+    }
+
     private fun performNativeHostedVerification(resultMap: Map<String, Any?>, score: Double?, completed: List<String>) {
         val backendUrl = config.backendBaseUrl?.removeSuffix("/") ?: return
         val verificationId = config.verificationId ?: return
@@ -1030,6 +1060,7 @@ internal class LivenessView(
         } else null
         val didRunFlash = config.flashColors.isNotEmpty() || dynamicFlashColors.isNotEmpty()
 
+        android.util.Log.i("TrueFaceFlutter", "Video: ${(videoBytes?.size ?: 0) / 1024} KB")
         dev.trueface.liveness.HostedVerificationClient.performVerification(
             backendUrl = backendUrl,
             verificationId = verificationId,
@@ -1040,6 +1071,8 @@ internal class LivenessView(
             completedChallenges = completed,
             onDeviceSpoofScore = score,
             flashExecuted = didRunFlash,
+            prefetched = prefetchedUploadTargets,
+            sdkVersion = "flutter/${TrueFaceFlutterPlugin.VERSION} ${dev.trueface.liveness.TrueFaceSdk.USER_AGENT}",
             callback = object : dev.trueface.liveness.HostedVerificationClient.VerificationCallback {
                 override fun onProgress(type: String, progress: Double) {
                     mainHandler.post {

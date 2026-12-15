@@ -17,7 +17,7 @@ let package = Package(
         .package(name: "FlutterFramework", path: "../FlutterFramework"),
         .package(
             url: "https://github.com/trueface-dev/ios-artifact.git",
-            from: "0.3.3"
+            from: "0.3.4"
         )
     ],
     targets: [

@@ -96,6 +96,17 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
   private var challengesBegan = false
   private var firstFramePTS: CMTime?
   private var videoURL: URL?
+  // Frames are written at ~15 fps: the backend samples only 8 frames per clip,
+  // and halving the frames lets a lower bitrate keep per-frame quality.
+  private static let videoTargetFps: Int32 = 15
+  private static let videoTargetBitrate = 1_200_000
+  private var lastWrittenPTS: CMTime?
+  private var writtenFrameCount = 0
+
+  // Upload URLs fetched while challenges run, so the final upload skips that
+  // round trip. Confined to `videoQueue`.
+  private var prefetchedUploadTargets: TrueFaceLiveness.HostedVerificationClient.UploadTargets?
+  private var uploadUrlPrefetchStarted = false
 
   private var dynamicFlashColors: [UIColor] = []
   private var dynamicFlashDurationMs: Int = 200
@@ -599,12 +610,32 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
     for effect in effects {
       switch effect {
       case .event(let map):
+        if map["type"] as? String == "challengeStarted" { prefetchUploadUrlsIfNeeded() }
         sendEvent(map)
       case .failure(let reason):
         finish(failureReason: reason)
       case .success:
         completeSuccessfully()
       }
+    }
+  }
+
+  /// Runs on `videoQueue`. Fetches the presigned upload URLs once, early.
+  private func prefetchUploadUrlsIfNeeded() {
+    guard !uploadUrlPrefetchStarted, config.hasBackend,
+          let backendUrl = config.backendBaseUrl,
+          let verificationId = config.verificationId,
+          let publicKey = config.publicKey,
+          let clientSecret = config.clientSecret else { return }
+    uploadUrlPrefetchStarted = true
+    TrueFaceLiveness.HostedVerificationClient.prefetchUploadUrls(
+      backendUrl: backendUrl,
+      verificationId: verificationId,
+      publicKey: publicKey,
+      clientSecret: clientSecret
+    ) { [weak self] targets in
+      guard let self = self else { return }
+      self.videoQueue.async { self.prefetchedUploadTargets = targets }
     }
   }
 
@@ -735,6 +766,9 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
 
     let videoPath = resultMap["videoPath"] as? String
     let videoData = (videoPath != nil) ? try? Data(contentsOf: URL(fileURLWithPath: videoPath!)) : nil
+    let duration = lastWrittenPTS.flatMap { last in firstFramePTS.map { CMTimeGetSeconds(CMTimeSubtract(last, $0)) } } ?? 0
+    let fps = duration > 0 ? String(format: "%.1f", Double(max(writtenFrameCount - 1, 0)) / duration) : "?"
+    print("TrueFaceFlutter: video \((videoData?.count ?? 0) / 1024) KB, \(writtenFrameCount) frames over \(String(format: "%.2f", duration)) s, \(fps) fps")
 
     TrueFaceLiveness.HostedVerificationClient.performVerification(
       backendUrl: backendUrl,
@@ -746,6 +780,8 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
       completedChallenges: completed,
       onDeviceSpoofScore: score,
       flashExecuted: didRunFlashChallenge,
+      sdkVersion: "flutter/\(TrueFaceFlutterPlugin.version) \(TrueFaceLiveness.TrueFaceSdk.userAgent)",
+      prefetched: prefetchedUploadTargets,
       onProgress: { [weak self] type, progress in
         self?.sendEvent(["type": type, "progress": progress])
       },
@@ -854,8 +890,14 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
       firstFramePTS = pts
       recordingStarted = true
     }
-    if let input = writerInput, input.isReadyForMoreMediaData {
-      pixelAdaptor?.append(pixelBuffer, withPresentationTime: pts)
+    // Write ~15 fps: skip frames closer than 90% of the target interval to the
+    // last written one (tolerates camera timestamp jitter).
+    let minInterval = 0.9 / Double(Self.videoTargetFps)
+    let dueForWrite = lastWrittenPTS.map { CMTimeGetSeconds(CMTimeSubtract(pts, $0)) >= minInterval } ?? true
+    if dueForWrite, let input = writerInput, input.isReadyForMoreMediaData,
+       pixelAdaptor?.append(pixelBuffer, withPresentationTime: pts) == true {
+      lastWrittenPTS = pts
+      writtenFrameCount += 1
     }
     let maxDur = max(Double(config.videoMaxDurationMs) / 1000.0, 20.0)
     if let first = firstFramePTS,
@@ -880,9 +922,9 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
       AVVideoWidthKey: targetW,
       AVVideoHeightKey: targetH,
       AVVideoCompressionPropertiesKey: [
-        AVVideoAverageBitRateKey: 1_500_000,
-        AVVideoExpectedSourceFrameRateKey: 30,
-        AVVideoMaxKeyFrameIntervalKey: 30
+        AVVideoAverageBitRateKey: Self.videoTargetBitrate,
+        AVVideoExpectedSourceFrameRateKey: Self.videoTargetFps,
+        AVVideoMaxKeyFrameIntervalKey: Self.videoTargetFps
       ]
     ]
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
@@ -959,6 +1001,8 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
     isRunningFlashChallenge = false
     didRunFlashChallenge = false
     firstFramePTS = nil
+    lastWrittenPTS = nil
+    writtenFrameCount = 0
     videoURL = nil
   }
 

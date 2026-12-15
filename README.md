@@ -41,12 +41,12 @@ Add the plugin to your Flutter application:
 
 ```yaml
 dependencies:
-  trueface_liveness: ^0.4.1
+  trueface_liveness: ^0.4.2
 ```
 
 **iOS requires Swift Package Manager.** The plugin depends on the public
 [`trueface-dev/ios-artifact`](https://github.com/trueface-dev/ios-artifact)
-package (from version `0.3.3`), which distributes the native SDK as a binary
+package (from version `0.3.4`), which distributes the native SDK as a binary
 XCFramework. CocoaPods is not supported: `pod install` stops with an error
 telling you to enable Swift Package Manager.
 
