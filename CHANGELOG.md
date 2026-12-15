@@ -1,3 +1,8 @@
+## 0.4.3
+
+* **Selfie while processing** (hosted mode): the first `LivenessUploadingEvent` now carries the captured selfie as JPEG bytes (`image`). Show it instead of the camera while the upload and verification run; keep the first non-null value. Front-camera frames are mirrored on iOS (like the preview) but not on Android.
+* **Android**: the camera now stops once capture finishes, instead of showing a live preview during upload and verification (iOS already did this).
+
 ## 0.4.2
 * **Debugging**: each verification now records the SDK that completed it (`sdkVersion`, e.g. `flutter/0.4.2 android/0.3.4`), shown on the dashboard.
 * Upgraded underlying native SDKs to `dev.trueface:trueface-liveness:0.3.4` on Android and `0.3.4` on iOS (`ios-artifact`).

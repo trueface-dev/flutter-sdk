@@ -770,6 +770,12 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
     let fps = duration > 0 ? String(format: "%.1f", Double(max(writtenFrameCount - 1, 0)) / duration) : "?"
     print("TrueFaceFlutter: video \((videoData?.count ?? 0) / 1024) KB, \(writtenFrameCount) frames over \(String(format: "%.2f", duration)) s, \(fps) fps")
 
+    // First upload event carries the selfie (JPEG) so the host can show it
+    // instead of the (now stopped) camera while uploading/verifying.
+    var uploadingEvent: [String: Any] = ["type": "uploading", "progress": 0.0]
+    if let imageData { uploadingEvent["image"] = FlutterStandardTypedData(bytes: imageData) }
+    sendEvent(uploadingEvent)
+
     TrueFaceLiveness.HostedVerificationClient.performVerification(
       backendUrl: backendUrl,
       verificationId: verificationId,

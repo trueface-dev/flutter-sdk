@@ -185,6 +185,9 @@ internal class LivenessView(
     @Volatile private var prefetchedUploadTargets: dev.trueface.liveness.HostedVerificationClient.UploadTargets? = null
     private var uploadUrlPrefetchStarted = false
 
+    /** Camera use cases were unbound once capture finished (hosted upload). */
+    private var cameraStoppedForUpload = false
+
     private val appContext: Context = context.applicationContext
     private val config = LivenessConfigParams.fromMap(params)
     private val previewView = PreviewView(context)
@@ -1061,6 +1064,21 @@ internal class LivenessView(
         val didRunFlash = config.flashColors.isNotEmpty() || dynamicFlashColors.isNotEmpty()
 
         android.util.Log.i("TrueFaceFlutter", "Video: ${(videoBytes?.size ?: 0) / 1024} KB")
+        mainHandler.post {
+            if (disposed) return@post
+            // Capture is done: stop the camera so the host can show the selfie
+            // instead of a live preview while uploading/verifying.
+            try {
+                cameraProvider?.unbindAll()
+                cameraStoppedForUpload = true
+            } catch (_: Exception) {
+            }
+            // First upload event carries the selfie (JPEG) for the host UI.
+            channel.invokeMethod(
+                "onEvent",
+                mapOf("type" to "uploading", "progress" to 0.0, "image" to imageBytes),
+            )
+        }
         dev.trueface.liveness.HostedVerificationClient.performVerification(
             backendUrl = backendUrl,
             verificationId = verificationId,
@@ -1208,6 +1226,10 @@ internal class LivenessView(
         // are honoured.
         if (resultSent || disposed) return
         if (config.recordVideo) stopAndDiscardVideo()
+        if (cameraStoppedForUpload) {
+            cameraStoppedForUpload = false
+            cameraProvider?.let { bindUseCases(it) }
+        }
         startSession()
     }
 

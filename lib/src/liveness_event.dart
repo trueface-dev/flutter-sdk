@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'liveness_challenge.dart';
 
 /// A non-terminal event emitted during a liveness session. Use these to drive
@@ -30,6 +32,7 @@ sealed class LivenessEvent {
       ),
       'uploading' => LivenessUploadingEvent(
         progress: (map['progress'] as num?)?.toDouble(),
+        image: map['image'] as Uint8List?,
       ),
       'verifying' => const LivenessVerifyingEvent(),
       'uploadFailed' => LivenessUploadFailedEvent(
@@ -46,11 +49,16 @@ class LivenessInstructionEvent extends LivenessEvent {
   final String instruction;
 }
 
-/// Emitted (by the Dart layer, not native) while uploading the captured media
-/// to the verification backend. [progress] is 0..1 across image+video, or null.
+/// Emitted while uploading the captured media to the verification backend.
+/// [progress] is 0..1 across image+video, or null.
 class LivenessUploadingEvent extends LivenessEvent {
-  const LivenessUploadingEvent({this.progress});
+  const LivenessUploadingEvent({this.progress, this.image});
   final double? progress;
+
+  /// The captured selfie as JPEG bytes, on the first uploading event only
+  /// (hosted mode). Show it in place of the camera, which has stopped, while
+  /// the upload and verification run; keep the first non-null value.
+  final Uint8List? image;
 }
 
 /// Emitted while polling the backend for the digital-spoof verdict.
