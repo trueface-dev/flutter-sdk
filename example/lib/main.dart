@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -58,6 +59,11 @@ class _HomePageState extends State<HomePage> {
 
   int _challengeCount = 3;
 
+  /// Hosted mode: keep the liveness screen open on "Verifying…" until the
+  /// backend decides, so the result carries approved / rejected / failed
+  /// instead of `processing`.
+  bool _waitForResult = true;
+
   @override
   void dispose() {
     _backendUrlController.dispose();
@@ -105,7 +111,9 @@ class _HomePageState extends State<HomePage> {
           verificationId: sessionData['id']!,
           clientSecret: sessionData['clientSecret']!,
           recordVideo: true,
-          enablePassiveAntiSpoof: false
+          enablePassiveAntiSpoof: false,
+          waitForResult: _waitForResult,
+          waitTimeout: const Duration(seconds: 30),
         );
       } else {
         // Local on-device mode
@@ -324,7 +332,18 @@ class _HomePageState extends State<HomePage> {
                                   'Optional reference image URL to match face against',
                             ),
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 4),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            secondary: const Icon(Icons.hourglass_bottom),
+                            title: const Text('Wait for result'),
+                            subtitle: const Text(
+                              'Keep the liveness screen open until the server decides (up to 30 s)',
+                            ),
+                            value: _waitForResult,
+                            onChanged: (v) => setState(() => _waitForResult = v),
+                          ),
+                          const SizedBox(height: 8),
                         ],
                         DropdownButtonFormField<int>(
                           initialValue: _challengeCount,
@@ -624,6 +643,25 @@ class _LivenessScreenState extends State<LivenessScreen> {
   bool _verifying = false;
   LivenessChallenge? _currentChallenge;
 
+  /// Hints shown during a challenge (e.g. "Only one face should be visible")
+  /// are temporary. The native side repeats a hint about every 1.2 s while the
+  /// condition lasts and sends nothing when it clears, so restore the challenge
+  /// instruction once hints stop arriving.
+  static const _hintHold = Duration(milliseconds: 1500);
+  Timer? _hintTimer;
+
+  void _showChallengeInstruction() {
+    _hintTimer?.cancel();
+    final challenge = _currentChallenge;
+    if (challenge != null) _instruction = challenge.instruction;
+  }
+
+  @override
+  void dispose() {
+    _hintTimer?.cancel();
+    super.dispose();
+  }
+
   void _onEvent(LivenessEvent event) {
     setState(() {
       switch (event) {
@@ -633,10 +671,11 @@ class _LivenessScreenState extends State<LivenessScreen> {
           :final total,
         ):
           _currentChallenge = challenge;
-          _instruction = challenge.instruction;
+          _showChallengeInstruction();
           _completed = index;
           _total = total;
         case ChallengeCompletedEvent(:final total):
+          _hintTimer?.cancel();
           _currentChallenge = null;
           _completed += 1;
           _total = total;
@@ -647,6 +686,12 @@ class _LivenessScreenState extends State<LivenessScreen> {
               hint == LivenessHint.faceTooBright ||
               hint == LivenessHint.multipleFaces) {
             _instruction = hint.message;
+            if (_currentChallenge != null) {
+              _hintTimer?.cancel();
+              _hintTimer = Timer(_hintHold, () {
+                if (mounted) setState(_showChallengeInstruction);
+              });
+            }
           }
         case LivenessInstructionEvent(:final instruction):
           _currentChallenge = null;
@@ -659,7 +704,11 @@ class _LivenessScreenState extends State<LivenessScreen> {
             _instruction = 'Keep your face in view';
           }
         case FaceDetectedEvent():
-          if (_currentChallenge == null &&
+          // Back to exactly one face: drop any "only one face" / "keep your
+          // face in view" message and show the challenge again.
+          if (_currentChallenge != null) {
+            _showChallengeInstruction();
+          } else if (
               !_instruction.contains('dark') &&
               !_instruction.contains('glare') &&
               !_instruction.contains('lighting')) {

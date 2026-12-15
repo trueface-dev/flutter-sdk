@@ -1,14 +1,14 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 /// Customizable colors for the liveness UI elements in the TrueFace SDK.
 class TrueFaceColors {
   const TrueFaceColors({
     this.primaryColor = const Color(0xFF4F46E5),
     this.backgroundColor = const Color(0xFFF8FAFC),
-    this.cardBackgroundColor = Colors.white,
+    this.cardBackgroundColor = const Color(0xFFFFFFFF),
     this.textColor = const Color(0xFF0F172A),
     this.subtitleColor = const Color(0xFF64748B),
-    this.promptBackgroundColor = Colors.white,
+    this.promptBackgroundColor = const Color(0xFFFFFFFF),
     this.promptTextColor = const Color(0xFF0F172A),
     this.promptBorderColor = const Color(0xFFE2E8F0),
     this.ovalBorderColor = const Color(0xFF4F46E5),
