@@ -1,8 +1,12 @@
-## Unreleased
+## 0.5.0
 
-* **New challenges**: `lookUp`, `lookDown` and `moveCloser`. Hosted sessions use them only if "More challenges" is on in the app's dashboard settings, or `allowedChallenges` names them. Needs native SDKs 0.3.5. If your code has a `switch` over `LivenessChallenge` without a default, add these cases.
+* **New challenges**: `lookUp`, `lookDown` and `moveCloser`. Hosted sessions use them only if "More challenges" is on in the app's dashboard settings, or `allowedChallenges` names them. Local sessions use them only if you add them to `challengePool`.
+* **Breaking**: `LivenessChallenge` has three new values. If your code has a `switch` over it without a default, add `lookUp`, `lookDown` and `moveCloser`.
 * **Whole session recorded**: the video no longer stops at 20 seconds, so slower users' last challenges are in it. The limit now follows the number of challenges and `challengeTimeout` (60 seconds to 3 minutes). Most recordings stay the same length.
 * **Challenges always come from the backend** (hosted mode): iOS now waits for the issued challenges instead of starting with its own, and keeps them after a restart. Both platforms try a second time if the first request fails.
+* **Drop-off reporting** (hosted mode): the SDK reports how far each session got and why it ended, so the dashboard can show where users leave.
+* **Android**: fixed a crash at launch in release builds that use Android Gradle Plugin 9.
+* Upgraded underlying native SDKs to `dev.trueface:trueface-liveness:0.3.5` on Android and `0.3.5` on iOS (`ios-artifact`).
 
 ## 0.4.3
 

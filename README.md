@@ -41,7 +41,7 @@ Add the plugin to your Flutter application:
 
 ```yaml
 dependencies:
-  trueface_liveness: ^0.4.3
+  trueface_liveness: ^0.5.0
 ```
 
 **iOS requires Swift Package Manager.** The plugin depends on the public
