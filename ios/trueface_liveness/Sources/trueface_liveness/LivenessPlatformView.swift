@@ -62,10 +62,14 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
   private let channel: FlutterMethodChannel
   private let config: LivenessNativeConfig
 
+  /// Nil when the host handles results itself and there is no backend session.
+  private let reporter: SessionReporter?
+
   private let session = AVCaptureSession()
   private let videoQueue = DispatchQueue(label: "com.trueface.video")
   private let ciContext = CIContext()
   private let landmarksRequest = VNDetectFaceLandmarksRequest()
+  private let headPitchReader = TrueFaceLiveness.HeadPitch()
   private let antiSpoof: TrueFaceLiveness.AntiSpoofDetector
 
   // All mutable session state below is confined to `videoQueue`.
@@ -94,6 +98,11 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
   private var recordingFinalPath: String?
   private var pendingFinalizeCompletions: [(String?) -> Void] = []
   private var challengesBegan = false
+  /// False until the backend's challenges have arrived (or could not be fetched), so
+  /// the user is never asked for challenges the backend did not issue. On `videoQueue`.
+  private var sessionReady = false
+  private var serverChallenges: [Challenge]?
+  private var challengeCount = 0
   private var firstFramePTS: CMTime?
   private var videoURL: URL?
   // Frames are written at ~15 fps: the backend samples only 8 frames per clip,
@@ -134,13 +143,26 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
     )
 
     antiSpoof = TrueFaceLiveness.AntiSpoofDetectors.makeDefault()
+    let challenges = config.pickChallenges()
+    challengeCount = challenges.count
     machine = TrueFaceLiveness.LivenessStateMachine(
-      challenges: config.pickChallenges(),
+      challenges: challenges,
       timeoutMs: config.challengeTimeoutMs
     )
 
+    if config.hasBackend, let backendUrl = config.backendBaseUrl,
+      let verificationId = config.verificationId, let publicKey = config.publicKey,
+      let clientSecret = config.clientSecret {
+      reporter = SessionReporter(
+        backendUrl: backendUrl, verificationId: verificationId,
+        publicKey: publicKey, clientSecret: clientSecret)
+    } else {
+      reporter = nil
+    }
+
     super.init()
 
+    reporter?.step("opened")
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else {
         result(nil)
@@ -162,26 +184,32 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
     requestCameraAccess()
   }
 
-  private func fetchBackendSessionConfig() {
+  private func fetchBackendSessionConfig(attempt: Int = 1) {
     guard config.hasBackend,
           let baseUrl = config.backendBaseUrl,
           let vId = config.verificationId,
           let pubKey = config.publicKey,
           let sec = config.clientSecret,
           let url = URL(string: "\(baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/")))/v1/sessions/\(vId)/start") else {
+      videoQueue.async { self.sessionReady = true }
       return
     }
 
-    var req = URLRequest(url: url)
+    var req = URLRequest(url: url, timeoutInterval: 10)
     req.httpMethod = "POST"
     req.setValue(pubKey, forHTTPHeaderField: "x-public-key")
     req.setValue(sec, forHTTPHeaderField: "x-client-secret")
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    req.httpBody = try? JSONSerialization.data(withJSONObject: ["clientSecret": sec])
+    req.httpBody = try? JSONSerialization.data(withJSONObject: [
+      "clientSecret": sec,
+      "supportedChallenges": Challenge.supported,
+    ])
 
     URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
-      guard let self = self, let data = data,
-            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+      guard let self = self else { return }
+      let json = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+      if (json["challenges"] as? [String] ?? []).isEmpty, attempt < 2 {
+        self.fetchBackendSessionConfig(attempt: attempt + 1)
         return
       }
 
@@ -216,6 +244,8 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
 
       self.videoQueue.async {
         if let newChallenges {
+          self.serverChallenges = newChallenges
+          self.challengeCount = newChallenges.count
           self.machine = TrueFaceLiveness.LivenessStateMachine(
             challenges: newChallenges,
             timeoutMs: self.config.challengeTimeoutMs
@@ -223,6 +253,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
         }
         self.dynamicFlashColors = flashColors
         self.dynamicFlashDurationMs = durationMs
+        self.sessionReady = true
       }
     }.resume()
   }
@@ -230,6 +261,8 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
   func view() -> UIView { previewView }
 
   deinit {
+    // Does nothing if the session already ended.
+    reporter?.exit("cancelled")
     channel.setMethodCallHandler(nil)
     let session = self.session
     videoQueue.async {
@@ -249,10 +282,12 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
         if granted {
           self.videoQueue.async { self.startCamera() }
         } else {
+          self.reporter?.exit("permissionDenied")
           self.failLater(reason: "cameraError")
         }
       }
     default:
+      reporter?.exit("permissionDenied")
       failLater(reason: "cameraError")
     }
   }
@@ -277,6 +312,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
       }
     }
     if !session.isRunning { session.startRunning() }
+    reporter?.step("camera_ready")
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.previewView.previewLayer.session = self.session
@@ -348,7 +384,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
     autoreleasepool {
       // Allow frames through while awaiting an attentive selfie or running the active flash challenge
       // even after `machine.isFinished` becomes true, so flash frames are recorded into the MP4.
-      guard !resultDelivered else { return }
+      guard sessionReady, !resultDelivered else { return }
       guard !machine.isFinished || awaitingAttentiveFrame || isRunningFlashChallenge else { return }
       guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
@@ -476,12 +512,13 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
       return []
     }
     guard let results = landmarksRequest.results else { return [] }
+    let headPitch = machine.needsHeadPitch ? headPitchReader.measure(pixelBuffer) : nil
     return results.map { observation in
-      map(observation, size: size)
+      map(observation, size: size, headPitch: headPitch)
     }
   }
 
-  private func map(_ obs: VNFaceObservation, size: CGSize) -> TrueFaceLiveness.FaceObservation {
+  private func map(_ obs: VNFaceObservation, size: CGSize, headPitch: CGFloat?) -> TrueFaceLiveness.FaceObservation {
     // Vision boundingBox: normalized, bottom-left origin → pixel, top-left.
     let bb = obs.boundingBox
     let box = CGRect(
@@ -518,7 +555,8 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
       mouthOpen: mouthOpen,
       nose: centroid(noseP),
       leftCheek: contour.min(by: { $0.x < $1.x }),
-      rightCheek: contour.max(by: { $0.x < $1.x })
+      rightCheek: contour.max(by: { $0.x < $1.x }),
+      headPitch: headPitch
     )
   }
 
@@ -628,6 +666,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
           let publicKey = config.publicKey,
           let clientSecret = config.clientSecret else { return }
     uploadUrlPrefetchStarted = true
+    reporter?.step("challenges_started")
     TrueFaceLiveness.HostedVerificationClient.prefetchUploadUrls(
       backendUrl: backendUrl,
       verificationId: verificationId,
@@ -770,6 +809,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
     let fps = duration > 0 ? String(format: "%.1f", Double(max(writtenFrameCount - 1, 0)) / duration) : "?"
     print("TrueFaceFlutter: video \((videoData?.count ?? 0) / 1024) KB, \(writtenFrameCount) frames over \(String(format: "%.2f", duration)) s, \(fps) fps")
 
+    reporter?.step("uploading")
     // First upload event carries the selfie (JPEG) so the host can show it
     // instead of the (now stopped) camera while uploading/verifying.
     var uploadingEvent: [String: Any] = ["type": "uploading", "progress": 0.0]
@@ -791,7 +831,8 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
       onProgress: { [weak self] type, progress in
         self?.sendEvent(["type": type, "progress": progress])
       },
-      onSuccess: { [weak self] status in
+      onSuccess: { [weak self, reporter] status in
+        reporter?.submitted()
         if let vp = videoPath { try? FileManager.default.removeItem(atPath: vp) }
         guard let self = self else { return }
         // `success` means the session completed; the verdict is in
@@ -816,7 +857,8 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
           deliver(status)
         }
       },
-      onError: { [weak self] reason, message in
+      onError: { [weak self, reporter] reason, message in
+        reporter?.exit(reason)
         if let vp = videoPath { try? FileManager.default.removeItem(atPath: vp) }
         guard let self = self else { return }
         if reason == "uploadFailed" {
@@ -838,6 +880,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
 
   private func finish(failureReason: String, spoofScore: Double? = nil) {
     guard !resultDelivered else { return }
+    reporter?.exit(failureReason)
     resultDelivered = true
     discardRecording()
     var result: [String: Any] = [
@@ -851,8 +894,10 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
 
   /// Runs on `videoQueue`. Restarts the whole sequence from scratch.
   private func restart() {
+    let challenges = serverChallenges ?? config.pickChallenges()
+    challengeCount = challenges.count
     machine = TrueFaceLiveness.LivenessStateMachine(
-      challenges: config.pickChallenges(),
+      challenges: challenges,
       timeoutMs: config.challengeTimeoutMs
     )
     antiSpoof.reset()
@@ -905,7 +950,9 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
       lastWrittenPTS = pts
       writtenFrameCount += 1
     }
-    let maxDur = max(Double(config.videoMaxDurationMs) / 1000.0, 20.0)
+    // Long enough for every challenge: the backend checks that the video shows them all.
+    let sessionSeconds = Double(challengeCount * config.challengeTimeoutMs) / 1000.0 + 15.0
+    let maxDur = max(Double(config.videoMaxDurationMs) / 1000.0, min(max(sessionSeconds, 60.0), 180.0))
     if let first = firstFramePTS,
       CMTimeGetSeconds(CMTimeSubtract(pts, first)) >= maxDur
     {
@@ -951,7 +998,7 @@ final class LivenessPlatformView: NSObject, FlutterPlatformView,
   }
 
   /// Finishes writing and hands back the file path (nil if no/failed recording).
-  /// Safely queues callers if `finishWriting` is already in flight (e.g. 20s duration cap).
+  /// Safely queues callers if `finishWriting` is already in flight (e.g. duration cap).
   private func finalizeRecording(completion: ((String?) -> Void)?) {
     guard recordingStarted else { completion?(nil); return }
     if recordingFinishCompleted {

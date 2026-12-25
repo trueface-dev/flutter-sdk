@@ -72,8 +72,7 @@ struct LivenessNativeConfig {
     // loses the face. So nod is excluded from the iOS challenge set (Android,
     // which uses ML Kit, keeps it). Falls back to the non-nod set if a caller
     // requested only nod.
-    let requested = pool.isEmpty ? Challenge.allCases : pool
-    let usable = requested.filter { $0 != .nod }
+    let usable = pool.filter { $0 != .nod }
     challengePool = usable.isEmpty ? [.blink, .smile, .turnLeft, .turnRight, .openMouth] : usable
     numberOfChallenges = max(1, map["numberOfChallenges"] as? Int ?? 3)
     randomizeOrder = map["randomizeOrder"] as? Bool ?? true

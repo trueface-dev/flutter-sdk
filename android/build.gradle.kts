@@ -53,6 +53,7 @@ android {
 
     defaultConfig {
         minSdk = 24
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     testOptions {
@@ -91,7 +92,7 @@ dependencies {
     implementation("com.google.mlkit:face-detection:16.1.7")
 
     // Standalone TrueFace Android Liveness SDK
-    implementation("dev.trueface:trueface-liveness:0.3.4")
+    implementation("dev.trueface:trueface-liveness:0.3.5")
 
     // OkHttp for networking
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

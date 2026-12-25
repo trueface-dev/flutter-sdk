@@ -59,6 +59,14 @@ class _HomePageState extends State<HomePage> {
 
   int _challengeCount = 3;
 
+  /// Ask only for the challenges added in 0.5.0. They are off by default.
+  bool _tryNewChallenges = false;
+  static const _newChallenges = [
+    LivenessChallenge.lookUp,
+    LivenessChallenge.lookDown,
+    LivenessChallenge.moveCloser,
+  ];
+
   /// Hosted mode: keep the liveness screen open on "Verifying…" until the
   /// backend decides, so the result carries approved / rejected / failed
   /// instead of `processing`.
@@ -117,7 +125,12 @@ class _HomePageState extends State<HomePage> {
         );
       } else {
         // Local on-device mode
-        config = LivenessConfig(numberOfChallenges: _challengeCount);
+        config = LivenessConfig(
+          numberOfChallenges: _challengeCount,
+          challengePool: _tryNewChallenges
+              ? _newChallenges
+              : LivenessChallenge.defaultPool,
+        );
       }
 
       setState(() => _isLoading = false);
@@ -210,6 +223,10 @@ class _HomePageState extends State<HomePage> {
             if (userIdentifier.isNotEmpty) 'userIdentifier': userIdentifier,
             if (matchImageUrl.isNotEmpty) 'matchImageUrl': matchImageUrl,
             'challengeCount': challengeCount,
+            if (_tryNewChallenges)
+              'allowedChallenges': [
+                for (final c in _newChallenges) c.wireName,
+              ],
           }),
         )
         .timeout(const Duration(seconds: 10));
@@ -325,7 +342,7 @@ class _HomePageState extends State<HomePage> {
                           TextFormField(
                             controller: _matchImageUrlController,
                             decoration: const InputDecoration(
-                              labelText: 'Match Image URL (AWS Rekognition)',
+                              labelText: 'Match Image URL',
                               prefixIcon: Icon(Icons.compare),
                               border: OutlineInputBorder(),
                               helperText:
@@ -367,6 +384,18 @@ class _HomePageState extends State<HomePage> {
                               setState(() => _challengeCount = val);
                             }
                           },
+                        ),
+                        const SizedBox(height: 4),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          secondary: const Icon(Icons.new_releases_outlined),
+                          title: const Text('Try new challenges'),
+                          subtitle: const Text(
+                            'Only look up, look down and move closer',
+                          ),
+                          value: _tryNewChallenges,
+                          onChanged: (v) =>
+                              setState(() => _tryNewChallenges = v),
                         ),
                       ],
                     ),

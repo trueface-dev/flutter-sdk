@@ -41,12 +41,12 @@ Add the plugin to your Flutter application:
 
 ```yaml
 dependencies:
-  trueface_liveness: ^0.4.3
+  trueface_liveness: ^0.5.0
 ```
 
 **iOS requires Swift Package Manager.** The plugin depends on the public
 [`trueface-dev/ios-artifact`](https://github.com/trueface-dev/ios-artifact)
-package (from version `0.3.4`), which distributes the native SDK as a binary
+package (from version `0.3.5`), which distributes the native SDK as a binary
 XCFramework. CocoaPods is not supported: `pod install` stops with an error
 telling you to enable Swift Package Manager.
 
@@ -307,7 +307,7 @@ LivenessCameraView(
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `challengePool` | `List<LivenessChallenge>` | `values` | Available challenge pool (blink, smile, turnLeft, turnRight, nod). |
+| `challengePool` | `List<LivenessChallenge>` | `defaultPool` | Challenges for local sessions. `lookUp`, `lookDown` and `moveCloser` can be added. Hosted sessions use the ones your backend settings allow. |
 | `numberOfChallenges` | `int` | `3` | Number of challenges presented to the user. |
 | `randomizeOrder` | `bool` | `true` | Randomize challenge sequence per session. |
 | `challengeTimeout` | `Duration` | `12s` | Time budget per challenge. |

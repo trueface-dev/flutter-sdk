@@ -179,6 +179,7 @@ internal class LivenessView(
         private val VIDEO_TARGET_FPS = android.util.Range(15, 15)
         /** 1.2 Mbps ≈ 600 KB for a 4 s clip. */
         private const val VIDEO_TARGET_BITRATE = 1_200_000
+        private const val START_ATTEMPTS = 2
     }
 
     // Upload URLs fetched while challenges run, so the final upload skips that round trip.
@@ -230,7 +231,20 @@ internal class LivenessView(
     @Volatile private var bestEyesOpenRotation = 0
     @Volatile private var bestEyesOpenScore = -1f
 
+    /** Null when the host handles results itself and there is no backend session. */
+    private val reporter: SessionReporter? = if (config.hasBackend) {
+        SessionReporter(
+            config.backendBaseUrl.orEmpty(),
+            config.verificationId.orEmpty(),
+            config.publicKey.orEmpty(),
+            config.clientSecret.orEmpty(),
+        )
+    } else {
+        null
+    }
+
     private var dynamicChallenges: List<String>? = null
+    private var challengeCount = 0
     private var dynamicFlashColors: List<String> = emptyList()
     private var dynamicFlashDurationMs: Long = 200L
     private var lastLightingHintAt: Long = 0L
@@ -243,6 +257,7 @@ internal class LivenessView(
         get() = lifecycleRegistry
 
     init {
+        reporter?.step("opened")
         previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
         channel.setMethodCallHandler { call, result ->
@@ -268,6 +283,8 @@ internal class LivenessView(
 
     override fun dispose() {
         if (disposed) return
+        // Does nothing if the session already ended.
+        reporter?.exit("cancelled")
         disposed = true
         session?.stop()
         session = null
@@ -285,7 +302,7 @@ internal class LivenessView(
 
     // -------------------------------------------------------------- lifecycle
 
-    private fun fetchBackendSessionConfig(onReady: () -> Unit) {
+    private fun fetchBackendSessionConfig(attempt: Int = 1, onReady: () -> Unit) {
         if (!config.hasBackend) {
             onReady()
             return
@@ -298,14 +315,28 @@ internal class LivenessView(
         val client = OkHttpClient()
         val req = Request.Builder()
             .url("$backendUrl/v1/sessions/$verificationId/start")
-            .post(JSONObject().put("clientSecret", clientSecret).toString().toRequestBody("application/json".toMediaType()))
+            .post(
+                JSONObject()
+                    .put("clientSecret", clientSecret)
+                    .put("supportedChallenges", org.json.JSONArray(ChallengeSession.SUPPORTED_CHALLENGES))
+                    .toString()
+                    .toRequestBody("application/json".toMediaType())
+            )
             .addHeader("x-public-key", publicKey)
             .addHeader("x-client-secret", clientSecret)
             .build()
 
         client.newCall(req).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                mainHandler.post { onReady() }
+                retryOrContinue()
+            }
+
+            // Asks again before falling back to challenges the backend did not issue.
+            private fun retryOrContinue() {
+                mainHandler.post {
+                    if (dynamicChallenges != null || attempt >= START_ATTEMPTS || disposed) onReady()
+                    else fetchBackendSessionConfig(attempt + 1, onReady)
+                }
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -333,7 +364,7 @@ internal class LivenessView(
                         }
                     }
                 } catch (_: Exception) {}
-                mainHandler.post { onReady() }
+                retryOrContinue()
             }
         })
     }
@@ -361,6 +392,7 @@ internal class LivenessView(
                     if (!disposed) startSession()
                 }
             } else {
+                reporter?.exit("permissionDenied")
                 postFailureResult("cameraError", delayMs = EARLY_RESULT_DELAY_MS)
             }
         }
@@ -383,7 +415,9 @@ internal class LivenessView(
         awaitingAttentiveDeadline = 0L
         pendingPassedScore = null
         pendingPassedCompleted = null
-        session = ChallengeSession(buildChallengeList(), config.challengeTimeoutMs, this)
+        val challenges = buildChallengeList()
+        challengeCount = challenges.size
+        session = ChallengeSession(challenges, config.challengeTimeoutMs, this)
     }
 
     private fun buildChallengeList(): List<String> {
@@ -489,6 +523,7 @@ internal class LivenessView(
                 imageCapture = capture
                 provider.bindToLifecycle(this, selector, preview, analysis, capture)
             }
+            reporter?.step("camera_ready")
         } catch (e: Exception) {
             postFailureResult("cameraError")
         }
@@ -504,7 +539,9 @@ internal class LivenessView(
         lastFrameJpeg = null
         val file = File(appContext.cacheDir, "liveness_${System.currentTimeMillis()}.mp4")
         videoFile = file
-        val maxDuration = maxOf(config.videoMaxDurationMs, 20000L)
+        // Long enough for every challenge: the backend checks that the video shows them all.
+        val sessionMs = challengeCount * config.challengeTimeoutMs + 15_000L
+        val maxDuration = maxOf(config.videoMaxDurationMs, sessionMs.coerceIn(60_000L, 180_000L))
         val options = FileOutputOptions.Builder(file)
             .setDurationLimitMillis(maxDuration)
             .build()
@@ -1042,6 +1079,7 @@ internal class LivenessView(
         val publicKey = config.publicKey ?: return
         val clientSecret = config.clientSecret ?: return
         uploadUrlPrefetchStarted = true
+        reporter?.step("challenges_started")
         dev.trueface.liveness.HostedVerificationClient.prefetchUploadUrls(
             backendUrl, verificationId, publicKey, clientSecret
         ) { targets -> prefetchedUploadTargets = targets }
@@ -1063,6 +1101,7 @@ internal class LivenessView(
         } else null
         val didRunFlash = config.flashColors.isNotEmpty() || dynamicFlashColors.isNotEmpty()
 
+        reporter?.step("uploading")
         android.util.Log.i("TrueFaceFlutter", "Video: ${(videoBytes?.size ?: 0) / 1024} KB")
         mainHandler.post {
             if (disposed) return@post
@@ -1099,6 +1138,7 @@ internal class LivenessView(
                 }
 
                 override fun onSuccess(verificationStatus: String) {
+                    reporter?.submitted()
                     vf?.delete()
                     // `success` means the session completed; the verdict is in
                     // verificationStatus (`processing` = not decided yet).
@@ -1260,6 +1300,7 @@ internal class LivenessView(
     private fun sendResult(map: Map<String, Any?>) {
         if (resultSent || disposed) return
         resultSent = true
+        if (map["success"] == false) reporter?.exit(map["failureReason"] as? String ?: "unknown")
         session?.stop()
         mainHandler.post {
             channel.invokeMethod("onResult", map)
