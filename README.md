@@ -46,7 +46,7 @@ dependencies:
 
 **iOS requires Swift Package Manager.** The plugin depends on the public
 [`trueface-dev/ios-artifact`](https://github.com/trueface-dev/ios-artifact)
-package (from version `0.3.4`), which distributes the native SDK as a binary
+package (from version `0.3.5`), which distributes the native SDK as a binary
 XCFramework. CocoaPods is not supported: `pod install` stops with an error
 telling you to enable Swift Package Manager.
 
