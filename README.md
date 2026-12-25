@@ -307,7 +307,7 @@ LivenessCameraView(
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `challengePool` | `List<LivenessChallenge>` | `values` | Available challenge pool (blink, smile, turnLeft, turnRight, nod). |
+| `challengePool` | `List<LivenessChallenge>` | `defaultPool` | Challenges for local sessions. `lookUp`, `lookDown` and `moveCloser` can be added. Hosted sessions use the ones your backend settings allow. |
 | `numberOfChallenges` | `int` | `3` | Number of challenges presented to the user. |
 | `randomizeOrder` | `bool` | `true` | Randomize challenge sequence per session. |
 | `challengeTimeout` | `Duration` | `12s` | Time budget per challenge. |

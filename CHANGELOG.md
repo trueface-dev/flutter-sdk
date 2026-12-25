@@ -1,3 +1,9 @@
+## Unreleased
+
+* **New challenges**: `lookUp`, `lookDown` and `moveCloser`. Hosted sessions use them only if "More challenges" is on in the app's dashboard settings, or `allowedChallenges` names them. Needs native SDKs 0.3.5. If your code has a `switch` over `LivenessChallenge` without a default, add these cases.
+* **Whole session recorded**: the video no longer stops at 20 seconds, so slower users' last challenges are in it. The limit now follows the number of challenges and `challengeTimeout` (60 seconds to 3 minutes). Most recordings stay the same length.
+* **Challenges always come from the backend** (hosted mode): iOS now waits for the issued challenges instead of starting with its own, and keeps them after a restart. Both platforms try a second time if the first request fails.
+
 ## 0.4.3
 
 * **Selfie while processing** (hosted mode): the first `LivenessUploadingEvent` now carries the captured selfie as JPEG bytes (`image`). Show it instead of the camera while the upload and verification run; keep the first non-null value. Front-camera frames are mirrored on iOS (like the preview) but not on Android.

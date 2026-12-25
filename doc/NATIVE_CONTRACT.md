@@ -38,7 +38,7 @@ the platform view factory receives for this instance.
 - `onResult` with argument = **result map** (below). Emit **exactly once**.
 
 ## Challenge wire-names
-`blink`, `smile`, `turnLeft`, `turnRight`, `nod`
+`blink`, `smile`, `turnLeft`, `turnRight`, `openMouth`, `nod`, `lookUp`, `lookDown`, `moveCloser`
 (`turnLeft`/`turnRight` are from the **user's** perspective; the front camera
 preview is mirrored, so calibrate the head-Euler-Y sign accordingly.)
 
@@ -85,6 +85,9 @@ Challenge satisfaction:
 - **turnLeft / turnRight**: |headEulerAngleY| exceeds ≈25° in the correct
   (mirror-corrected) direction, then returns toward center.
 - **nod**: headEulerAngleX goes below ≈-15° (down) then back up.
+- **lookUp / lookDown**: the head pitch changes by 14° from where it started.
+- **moveCloser**: the face gets 30% wider than it started. It must start no wider than
+  half the frame, otherwise `moveBack` is hinted first.
 
 Emit `challengeStarted` when a challenge begins, `challengeCompleted` when
 satisfied, then move to the next. If a challenge exceeds `challengeTimeoutMs`,

@@ -28,6 +28,15 @@ enum LivenessChallenge {
   /// Vision cannot detect it reliably on iOS.
   nod,
 
+  /// Look up.
+  lookUp,
+
+  /// Look down.
+  lookDown,
+
+  /// Move the face closer to the camera.
+  moveCloser,
+
   /// A challenge this version of the SDK does not recognise.
   ///
   /// Reaching this means the server issued something newer than the client. It
@@ -39,6 +48,20 @@ enum LivenessChallenge {
   /// [unknown], which exists only as a parse fallback and must never be sent to
   /// the native side as something to perform.
   static const List<LivenessChallenge> selectable = [
+    LivenessChallenge.blink,
+    LivenessChallenge.smile,
+    LivenessChallenge.turnLeft,
+    LivenessChallenge.turnRight,
+    LivenessChallenge.openMouth,
+    LivenessChallenge.nod,
+    LivenessChallenge.lookUp,
+    LivenessChallenge.lookDown,
+    LivenessChallenge.moveCloser,
+  ];
+
+  /// What local sessions draw from unless told otherwise. Hosted sessions use the
+  /// challenges the backend issues.
+  static const List<LivenessChallenge> defaultPool = [
     LivenessChallenge.blink,
     LivenessChallenge.smile,
     LivenessChallenge.turnLeft,
@@ -64,6 +87,9 @@ enum LivenessChallenge {
     LivenessChallenge.turnRight => 'Slowly turn your head right',
     LivenessChallenge.openMouth => 'Open your mouth wide',
     LivenessChallenge.nod => 'Nod your head',
+    LivenessChallenge.lookUp => 'Slowly look up',
+    LivenessChallenge.lookDown => 'Slowly look down',
+    LivenessChallenge.moveCloser => 'Move your face closer',
     LivenessChallenge.unknown => 'Follow the on-screen instructions',
   };
 }

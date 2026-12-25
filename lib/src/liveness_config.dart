@@ -11,7 +11,7 @@ enum CameraLensDirection { front, back }
 /// model enabled.
 class LivenessConfig {
   const LivenessConfig({
-    this.challengePool = LivenessChallenge.selectable,
+    this.challengePool = LivenessChallenge.defaultPool,
     this.numberOfChallenges = 3,
     this.randomizeOrder = true,
     this.challengeTimeout = const Duration(seconds: 12),
@@ -90,7 +90,8 @@ class LivenessConfig {
   /// backend for the digital-spoof check). Forced on when a backend is set.
   final bool recordVideo;
 
-  /// Maximum recorded video duration in milliseconds.
+  /// Raises the longest recording allowed, in milliseconds. The recording always
+  /// covers every challenge, so lower values than that have no effect.
   final int videoMaxDurationMs;
 
   /// Optional override to control whether pre-session instructions screen is shown.
